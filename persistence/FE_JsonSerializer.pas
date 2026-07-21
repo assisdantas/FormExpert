@@ -1,0 +1,276 @@
+unit FE_JsonSerializer;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, FE_Types, FE_WizardModel;
+
+type
+  TFEJsonSerializer = class
+  public
+    { Serialises the model to a JSON string. }
+    class function ModelToJson(AModel: TFEWizardModel): string;
+
+    { Deserialises JSON back into AModel, overwriting its contents.
+      Raises EFEJsonError on malformed input. }
+    class procedure JsonToModel(const AJson: string; AModel: TFEWizardModel);
+
+    { Convenience wrappers for file I/O. }
+    class procedure SaveToFile(AModel: TFEWizardModel; const AFileName: string);
+    class procedure LoadFromFile(AModel: TFEWizardModel; const AFileName: string);
+  end;
+
+  EFEJsonError = class(Exception);
+
+implementation
+
+uses
+  StrUtils, fpjson, jsonparser;
+
+{ ---- helpers ---- }
+
+function LayoutModeToStr(M: TFELayoutMode): string;
+begin
+  case M of
+    lmColumns: Result := 'columns';
+    lmTabs:    Result := 'tabs';
+    lmGroups:  Result := 'groups';
+  else
+    Result := 'columns';
+  end;
+end;
+
+function StrToLayoutMode(const S: string): TFELayoutMode;
+begin
+  if S = 'tabs'   then Result := lmTabs
+  else if S = 'groups' then Result := lmGroups
+  else                      Result := lmColumns;
+end;
+
+function FieldKindToStr(K: TFEFieldKind): string;
+const
+  Names: array[TFEFieldKind] of string = (
+    'string','integer','float','boolean','date','time','datetime',
+    'memo','blob','autoinc','unknown');
+begin
+  Result := Names[K];
+end;
+
+function StrToFieldKind(const S: string): TFEFieldKind;
+var
+  K: TFEFieldKind;
+const
+  Names: array[TFEFieldKind] of string = (
+    'string','integer','float','boolean','date','time','datetime',
+    'memo','blob','autoinc','unknown');
+begin
+  for K := Low(TFEFieldKind) to High(TFEFieldKind) do
+    if Names[K] = S then
+    begin
+      Result := K;
+      Exit;
+    end;
+  Result := fkUnknown;
+end;
+
+function SerialiseValidation(const R: TFEValidationRule): TJSONObject;
+begin
+  Result := TJSONObject.Create([
+    'required',   R.Required,
+    'minValue',   R.MinValue,
+    'maxValue',   R.MaxValue,
+    'minLength',  R.MinLength,
+    'maxLength',  R.MaxLength
+  ]);
+end;
+
+function SerialiseMapping(const M: TFEFieldMapping): TJSONObject;
+var
+  Stubs: TJSONArray;
+  I: Integer;
+begin
+  Stubs := TJSONArray.Create;
+  for I := 0 to High(M.EventStubs) do
+    Stubs.Add(M.EventStubs[I]);
+
+  Result := TJSONObject.Create([
+    'fieldName',      M.FieldName,
+    'fieldKind',      FieldKindToStr(M.FieldKind),
+    'suggestedClass', M.SuggestedClass,
+    'componentClass', M.ComponentClass,
+    'userOverridden', M.UserOverridden,
+    'labelCaption',   M.LabelCaption,
+    'hint',           M.Hint,
+    'tabName',        M.TabName,
+    'groupName',      M.GroupName,
+    'columnIndex',    M.ColumnIndex,
+    'width',          M.Width,
+    'height',         M.Height,
+    'eventStubs',     Stubs,
+    'validation',     SerialiseValidation(M.ValidationRule)
+  ]);
+end;
+
+function SerialiseQuery(const Q: TFEQueryConfig): TJSONObject;
+var
+  Fields: TJSONArray;
+  I: Integer;
+begin
+  Fields := TJSONArray.Create;
+  for I := 0 to High(Q.Fields) do
+    Fields.Add(SerialiseMapping(Q.Fields[I]));
+
+  Result := TJSONObject.Create([
+    'queryComponentName', Q.QueryComponentName,
+    'dataSourceName',     Q.DataSourceName,
+    'tabCaption',         Q.TabCaption,
+    'fields',             Fields
+  ]);
+end;
+
+{ ---- TFEJsonSerializer ---- }
+
+class function TFEJsonSerializer.ModelToJson(AModel: TFEWizardModel): string;
+var
+  Root, Queries: TJSONObject;
+  QArr: TJSONArray;
+  I: Integer;
+begin
+  QArr := TJSONArray.Create;
+  for I := 0 to AModel.QueryCount - 1 do
+    QArr.Add(SerialiseQuery(AModel.GetQuery(I)));
+
+  Root := TJSONObject.Create([
+    'mode',                    IfThen(AModel.Mode = cmDataAware, 'dataAware', 'standard'),
+    'layoutMode',              LayoutModeToStr(AModel.LayoutMode),
+    'columnCount',             AModel.ColumnCount,
+    'useScrollBox',            AModel.UseScrollBox,
+    'usePageControl',          AModel.UsePageControl,
+    'generateEventStubs',      AModel.GenerateEventStubs,
+    'exportJsonAfterGenerate', AModel.ExportJsonAfterGenerate,
+    'queries',                 QArr
+  ]);
+  try
+    Result := Root.FormatJSON;
+  finally
+    Root.Free;
+  end;
+end;
+
+class procedure TFEJsonSerializer.JsonToModel(const AJson: string;
+  AModel: TFEWizardModel);
+var
+  Root, QObj, FObj, VObj: TJSONObject;
+  QArr, FArr, StArr: TJSONArray;
+  QConf: TFEQueryConfig;
+  FM: TFEFieldMapping;
+  I, J, K: Integer;
+begin
+  Root := TJSONObject(GetJSON(AJson));
+  if Root = nil then
+    raise EFEJsonError.Create('JSON inválido');
+  try
+    if Root.Get('mode', 'dataAware') = 'dataAware' then
+      AModel.Mode := cmDataAware
+    else
+      AModel.Mode := cmStandard;
+    AModel.LayoutMode              := StrToLayoutMode(Root.Get('layoutMode', 'columns'));
+    AModel.ColumnCount             := Root.Get('columnCount', 2);
+    AModel.UseScrollBox            := Root.Get('useScrollBox', True);
+    AModel.UsePageControl          := Root.Get('usePageControl', False);
+    AModel.GenerateEventStubs      := Root.Get('generateEventStubs', False);
+    AModel.ExportJsonAfterGenerate := Root.Get('exportJsonAfterGenerate', False);
+
+    AModel.ClearQueries;
+    QArr := TJSONArray(Root.Find('queries', jtArray));
+    if QArr <> nil then
+      for I := 0 to QArr.Count - 1 do
+      begin
+        QObj := TJSONObject(QArr.Objects[I]);
+        QConf.QueryComponentName := QObj.Get('queryComponentName', '');
+        QConf.DataSourceName     := QObj.Get('dataSourceName', '');
+        QConf.TabCaption         := QObj.Get('tabCaption', '');
+
+        FArr := TJSONArray(QObj.Find('fields', jtArray));
+        if FArr <> nil then
+        begin
+          SetLength(QConf.Fields, FArr.Count);
+          for J := 0 to FArr.Count - 1 do
+          begin
+            FObj := TJSONObject(FArr.Objects[J]);
+            FM.FieldName             := FObj.Get('fieldName', '');
+            FM.FieldKind             := StrToFieldKind(FObj.Get('fieldKind', 'unknown'));
+            FM.SuggestedClass        := FObj.Get('suggestedClass', '');
+            FM.ComponentClass        := FObj.Get('componentClass', '');
+            FM.UserOverridden        := FObj.Get('userOverridden', False);
+            FM.LabelCaption          := FObj.Get('labelCaption', '');
+            FM.Hint                  := FObj.Get('hint', '');
+            FM.TabName               := FObj.Get('tabName', '');
+            FM.GroupName             := FObj.Get('groupName', '');
+            FM.ColumnIndex           := FObj.Get('columnIndex', 0);
+            FM.Width                 := FObj.Get('width', FE_CTRL_W);
+            FM.Height                := FObj.Get('height', FE_CTRL_H);
+            FM.ExistingComponentName := '';
+
+            StArr := TJSONArray(FObj.Find('eventStubs', jtArray));
+            if StArr <> nil then
+            begin
+              SetLength(FM.EventStubs, StArr.Count);
+              for K := 0 to StArr.Count - 1 do
+                FM.EventStubs[K] := StArr.Strings[K];
+            end else
+              SetLength(FM.EventStubs, 0);
+
+            VObj := TJSONObject(FObj.Find('validation', jtObject));
+            if VObj <> nil then
+            begin
+              FM.ValidationRule.Required  := VObj.Get('required',  False);
+              FM.ValidationRule.MinValue  := VObj.Get('minValue',  0.0);
+              FM.ValidationRule.MaxValue  := VObj.Get('maxValue',  0.0);
+              FM.ValidationRule.MinLength := VObj.Get('minLength', 0);
+              FM.ValidationRule.MaxLength := VObj.Get('maxLength', 0);
+            end;
+
+            QConf.Fields[J] := FM;
+          end;
+        end else
+          SetLength(QConf.Fields, 0);
+
+        AModel.AddQuery(QConf);
+      end;
+  finally
+    Root.Free;
+  end;
+end;
+
+class procedure TFEJsonSerializer.SaveToFile(AModel: TFEWizardModel;
+  const AFileName: string);
+var
+  SL: TStringList;
+begin
+  SL := TStringList.Create;
+  try
+    SL.Text := ModelToJson(AModel);
+    SL.SaveToFile(AFileName);
+  finally
+    SL.Free;
+  end;
+end;
+
+class procedure TFEJsonSerializer.LoadFromFile(AModel: TFEWizardModel;
+  const AFileName: string);
+var
+  SL: TStringList;
+begin
+  SL := TStringList.Create;
+  try
+    SL.LoadFromFile(AFileName);
+    JsonToModel(SL.Text, AModel);
+  finally
+    SL.Free;
+  end;
+end;
+
+end.

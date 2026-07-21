@@ -1,0 +1,111 @@
+object FEStepValidation: TFEStepValidation
+  Left = 0
+  Top = 0
+  Width = 580
+  Height = 400
+  object GridValid: TStringGrid
+    Left = 0
+    Top = 0
+    Width = 580
+    Height = 190
+    Align = alClient
+    ColCount = 4
+    FixedCols = 0
+    FixedRows = 1
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goRowSelect]
+    RowCount = 2
+    TabOrder = 0
+  end
+  object PanDetail: TPanel
+    Left = 0
+    Top = 190
+    Width = 580
+    Height = 210
+    Align = alBottom
+    BevelOuter = bvNone
+    Caption = ''
+    object LblDetail: TLabel
+      Left = 8
+      Top = 4
+      Width = 300
+      Height = 18
+      Caption = 'Validação do campo selecionado:'
+      Font.Charset = DEFAULT_CHARSET
+      Font.Color = clWindowText
+      Font.Height = -13
+      Font.Name = 'default'
+      Font.Style = [fsBold]
+      ParentFont = False
+    end
+    object ChkRequired: TCheckBox
+      Left = 8
+      Top = 28
+      Width = 150
+      Height = 22
+      Caption = 'Obrigatório'
+      TabOrder = 0
+    end
+    object LblMinLen: TLabel
+      Left = 8
+      Top = 60
+      Width = 110
+      Height = 18
+      Caption = 'Tam. mínimo:'
+    end
+    object SpinMinLen: TSpinEdit
+      Left = 122
+      Top = 56
+      Width = 140
+      Height = 24
+      MaxValue = 99999
+      MinValue = 0
+      Value = 0
+      TabOrder = 1
+    end
+    object LblMaxLen: TLabel
+      Left = 8
+      Top = 90
+      Width = 110
+      Height = 18
+      Caption = 'Tam. máximo:'
+    end
+    object SpinMaxLen: TSpinEdit
+      Left = 122
+      Top = 86
+      Width = 140
+      Height = 24
+      MaxValue = 99999
+      MinValue = 0
+      Value = 0
+      TabOrder = 2
+    end
+    object LblMinVal: TLabel
+      Left = 8
+      Top = 120
+      Width = 110
+      Height = 18
+      Caption = 'Valor mínimo:'
+    end
+    object EdtMinVal: TEdit
+      Left = 122
+      Top = 116
+      Width = 140
+      Height = 22
+      TabOrder = 3
+    end
+    object LblMaxVal: TLabel
+      Left = 8
+      Top = 150
+      Width = 110
+      Height = 18
+      Caption = 'Valor máximo:'
+    end
+    object EdtMaxVal: TEdit
+      Left = 122
+      Top = 146
+      Width = 140
+      Height = 22
+      TabOrder = 4
+    end
+  end
+end

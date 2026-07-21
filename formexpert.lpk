@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <PathDelim Value="\"/>
+    <Name Value="formexpert"/>
+    <Type Value="DesignTime"/>
+    <CompilerOptions>
+      <Version Value="11"/>
+      <PathDelim Value="\"/>
+      <SearchPaths>
+        <OtherUnitFiles Value="core;model;wizard;persistence;preview"/>
+        <UnitOutputDirectory Value="units\$(TargetCPU)-$(TargetOS)\$(LCLWidgetType)"/>
+      </SearchPaths>
+    </CompilerOptions>
+    <Files>
+      <Item>
+        <Filename Value="formexpert_register.pas"/>
+        <HasRegisterProc Value="True"/>
+        <UnitName Value="formexpert_register"/>
+      </Item>
+      <Item>
+        <Filename Value="core\FE_Types.pas"/>
+        <UnitName Value="FE_Types"/>
+      </Item>
+      <Item>
+        <Filename Value="core\FE_FieldMapper.pas"/>
+        <UnitName Value="FE_FieldMapper"/>
+      </Item>
+      <Item>
+        <Filename Value="core\FE_QueryInspector.pas"/>
+        <UnitName Value="FE_QueryInspector"/>
+      </Item>
+      <Item>
+        <Filename Value="core\FE_ComponentGenerator.pas"/>
+        <UnitName Value="FE_ComponentGenerator"/>
+      </Item>
+      <Item>
+        <Filename Value="core\FE_SourceWriter.pas"/>
+        <UnitName Value="FE_SourceWriter"/>
+      </Item>
+      <Item>
+        <Filename Value="model\FE_WizardModel.pas"/>
+        <UnitName Value="FE_WizardModel"/>
+      </Item>
+      <Item>
+        <Filename Value="model\FE_LayoutEngine.pas"/>
+        <UnitName Value="FE_LayoutEngine"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_WizardMain.pas"/>
+        <UnitName Value="FE_WizardMain"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepMode.pas"/>
+        <UnitName Value="FE_StepMode"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepQuery.pas"/>
+        <UnitName Value="FE_StepQuery"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepFields.pas"/>
+        <UnitName Value="FE_StepFields"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepLayout.pas"/>
+        <UnitName Value="FE_StepLayout"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepValidation.pas"/>
+        <UnitName Value="FE_StepValidation"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepPreview.pas"/>
+        <UnitName Value="FE_StepPreview"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_StepConfirm.pas"/>
+        <UnitName Value="FE_StepConfirm"/>
+      </Item>
+      <Item>
+        <Filename Value="persistence\FE_JsonSerializer.pas"/>
+        <UnitName Value="FE_JsonSerializer"/>
+      </Item>
+      <Item>
+        <Filename Value="persistence\FE_ReuseDetector.pas"/>
+        <UnitName Value="FE_ReuseDetector"/>
+      </Item>
+      <Item>
+        <Filename Value="preview\FE_PreviewRenderer.pas"/>
+        <UnitName Value="FE_PreviewRenderer"/>
+      </Item>
+    </Files>
+    <RequiredPkgs>
+      <Item>
+        <PackageName Value="DateTimeCtrlsDsgn"/>
+      </Item>
+      <Item>
+        <PackageName Value="DateTimeCtrls"/>
+      </Item>
+      <Item>
+        <PackageName Value="IDEIntf"/>
+      </Item>
+      <Item>
+        <PackageName Value="CodeTools"/>
+      </Item>
+      <Item>
+        <PackageName Value="LCL"/>
+      </Item>
+      <Item>
+        <PackageName Value="FCL"/>
+      </Item>
+    </RequiredPkgs>
+    <UsageOptions>
+      <UnitPath Value="$(PkgOutDir)"/>
+    </UsageOptions>
+    <PublishOptions>
+      <Version Value="2"/>
+    </PublishOptions>
+  </Package>
+</CONFIG>

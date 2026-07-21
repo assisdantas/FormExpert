@@ -1,0 +1,35 @@
+object FEStepPreview: TFEStepPreview
+  Left = 0
+  Top = 0
+  Width = 580
+  Height = 400
+  object LblTitle: TLabel
+    Left = 8
+    Top = 6
+    Width = 300
+    Height = 18
+    Caption = 'Pré-visualização do formulário gerado:'
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -13
+    Font.Name = 'default'
+    Font.Style = [fsBold]
+    ParentFont = False
+  end
+  object ScrollPreview: TScrollBox
+    Left = 8
+    Top = 28
+    Width = 564
+    Height = 364
+    Anchors = [akLeft, akTop, akRight, akBottom]
+    AutoScroll = True
+    BorderStyle = bsSingle
+    TabOrder = 0
+    object PaintPreview: TPaintBox
+      Left = 0
+      Top = 0
+      Width = 600
+      Height = 800
+    end
+  end
+end
