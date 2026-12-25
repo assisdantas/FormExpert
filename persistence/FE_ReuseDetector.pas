@@ -26,7 +26,8 @@ type
 implementation
 
 uses
-  SysUtils, TypInfo, Controls, DB, FE_Types, FE_FieldMapper;
+  SysUtils, TypInfo, Controls, DB, FE_Types, FE_FieldMapper,
+  FE_QueryInspector;
 
 class function TFEReuseDetector.ControlName(const AClassName,
   AFieldName: string): string;
@@ -99,7 +100,8 @@ var
       Result := SameText(BoundField, AMapping.FieldName) and
         (BoundSource is TDataSource) and
         (TDataSource(BoundSource).DataSet <> nil) and
-        SameText(TDataSource(BoundSource).DataSet.Name, AQConf.QueryComponentName);
+        SameText(TFEQueryInspector.ComponentPath(ARoot,
+          TDataSource(BoundSource).DataSet), AQConf.QueryComponentName);
   end;
 
 var

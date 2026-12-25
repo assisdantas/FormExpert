@@ -35,7 +35,7 @@ implementation
 {$R *.lfm}
 
 uses
-  StrUtils;
+  StrUtils, Math, LazUTF8;
 
 procedure TFEStepConfirm.Init(AModel: TFEWizardModel);
 begin
@@ -52,7 +52,7 @@ end;
 procedure TFEStepConfirm.RebuildSummary;
 var
   SL: TStringList;
-  QI, FI: Integer;
+  QI, FI, NameW, ClassW, LabelW: Integer;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
 begin
@@ -74,16 +74,27 @@ begin
       QConf := FModel.GetQuery(QI);
       SL.Add(Format('Dataset: %s  (%d campos)',
         [QConf.QueryComponentName, Length(QConf.Fields)]));
+      { The memo has a fixed-width font. Pad by characters: Format counts the
+        bytes of accented letters. }
+      NameW  := 0;
+      ClassW := 0;
+      LabelW := 0;
+      for FI := 0 to High(QConf.Fields) do
+      begin
+        NameW  := Max(NameW,  UTF8Length(QConf.Fields[FI].FieldName));
+        ClassW := Max(ClassW, UTF8Length(QConf.Fields[FI].ComponentClass));
+        LabelW := Max(LabelW, UTF8Length(QConf.Fields[FI].LabelCaption));
+      end;
       for FI := 0 to High(QConf.Fields) do
       begin
         FM := QConf.Fields[FI];
-        SL.Add(Format('  %-20s  →  %-22s  label: "%s"%s',
-          [FM.FieldName,
-           FM.ComponentClass,
-           FM.LabelCaption,
+        SL.Add(TrimRight(Format('  %s → %s  %s%s',
+          [UTF8PadRight(FM.FieldName, NameW),
+           UTF8PadRight(FM.ComponentClass, ClassW),
+           UTF8PadRight('"' + FM.LabelCaption + '"', LabelW + 2),
            IfThen(FM.ValidationRule.Required, '  [obrigatório]', '') +
            IfThen(FM.ExistingComponentName <> '',
-             '  [mantém ' + FM.ExistingComponentName + ']', '')]));
+             '  [mantém ' + FM.ExistingComponentName + ']', '')])));
       end;
       SL.Add('');
     end;

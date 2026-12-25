@@ -30,8 +30,12 @@ type
     TargetHeight:            Integer;
     TargetFormClassName:     string;
     TargetUnitFile:          string;
+    { Data modules open in the IDE; their datasets can be used too, as
+      "DataModule1.SQLQuery1". Not owned. }
+    DataModules:             TFPList;
 
     constructor Create;
+    destructor Destroy; override;
 
     procedure AddQuery(const AConfig: TFEQueryConfig);
     procedure ClearQueries;
@@ -39,6 +43,9 @@ type
     function  GetQuery(AIndex: Integer): TFEQueryConfig;
     procedure SetQuery(AIndex: Integer; const AConfig: TFEQueryConfig);
     function  IndexOfQuery(const AName: string): Integer;
+    { AName, or APath if a query already has that caption: equal captions would
+      put both datasets on one tab. }
+    function  NewTabCaption(const AName, APath: string): string;
     function  TotalFieldCount: Integer;
 
     { Rebuild SuggestedClass for every field when mode changes,
@@ -65,7 +72,14 @@ begin
   Imported                := False;
   TargetWidth             := 560;
   TargetHeight            := 400;
+  DataModules             := TFPList.Create;
   SetLength(FQueries, 0);
+end;
+
+destructor TFEWizardModel.Destroy;
+begin
+  DataModules.Free;
+  inherited Destroy;
 end;
 
 procedure TFEWizardModel.AddQuery(const AConfig: TFEQueryConfig);
@@ -103,6 +117,15 @@ begin
   while (Result >= 0) and
         not SameText(FQueries[Result].QueryComponentName, AName) do
     Dec(Result);
+end;
+
+function TFEWizardModel.NewTabCaption(const AName, APath: string): string;
+var
+  I: Integer;
+begin
+  Result := AName;
+  for I := 0 to High(FQueries) do
+    if SameText(FQueries[I].TabCaption, AName) then Exit(APath);
 end;
 
 function TFEWizardModel.TotalFieldCount: Integer;

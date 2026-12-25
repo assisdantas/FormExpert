@@ -40,7 +40,8 @@ end;
 class function TFEValidationBuilder.MethodName(
   const AQConf: TFEQueryConfig): string;
 begin
-  Result := 'Validar' + AQConf.QueryComponentName;
+  { The dataset may be in a data module: "DataModule1.SQLQuery1". }
+  Result := 'Validar' + StringReplace(AQConf.QueryComponentName, '.', '_', []);
 end;
 
 class function TFEValidationBuilder.BuildMethod(const AFormClass: string;

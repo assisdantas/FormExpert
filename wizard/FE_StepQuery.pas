@@ -16,6 +16,7 @@ type
     LblHint:      TLabel;
   private
     FModel: TFEWizardModel;
+    FRoot:  TComponent;
 
     procedure BuildList(ARoot: TComponent);
   public
@@ -31,11 +32,12 @@ implementation
 {$R *.lfm}
 
 uses
-  Dialogs, FE_QueryInspector;
+  Dialogs, StrUtils, FE_QueryInspector;
 
 procedure TFEStepQuery.Init(AModel: TFEWizardModel; AFormRoot: TComponent);
 begin
   FModel := AModel;
+  FRoot  := AFormRoot;
   BuildList(AFormRoot);
   LoadFromModel;
 end;
@@ -47,7 +49,7 @@ var
 begin
   ListDatasets.Clear;
 
-  Found := TFEQueryInspector.FindDatasets(ARoot);
+  Found := TFEQueryInspector.FindDatasets(ARoot, FModel.DataModules);
   try
     for I := 0 to Found.Count - 1 do
     begin
@@ -59,7 +61,7 @@ begin
 
   if ListDatasets.Count = 0 then
   begin
-    ListDatasets.Items.Add('(nenhum TDataSet encontrado no formulário)');
+    ListDatasets.Items.Add('(nenhum TDataSet no formulário nem nos DataModules abertos)');
     ListDatasets.ItemEnabled[0] := False;
   end;
 end;
@@ -139,15 +141,17 @@ begin
 
     DS := TDataSet(ListDatasets.Items.Objects[I]);
     QConf.QueryComponentName := ListDatasets.Items[I];
-    QConf.DataSourceName     := TFEQueryInspector.FindDataSourceName(DS.Owner, DS);
-    QConf.TabCaption         := ListDatasets.Items[I];
+    QConf.DataSourceName     := TFEQueryInspector.FindDataSourceName(FRoot, DS);
+    QConf.TabCaption         := FModel.NewTabCaption(DS.Name, ListDatasets.Items[I]);
     QConf.Fields             := TFEQueryInspector.ReadFieldMappings(DS, FModel.Mode);
 
     O := FindOld(QConf);
     if O >= 0 then
     begin
       Used[O] := True;
-      if not SameText(Old[O].TabCaption, Old[O].QueryComponentName) then
+      { Without a caption of its own the tab has the name of the dataset. }
+      if not AnsiEndsText('.' + Old[O].TabCaption,
+           '.' + Old[O].QueryComponentName) then
         QConf.TabCaption := Old[O].TabCaption;
       for F := 0 to High(QConf.Fields) do
       begin

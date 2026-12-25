@@ -2,7 +2,7 @@
 
 Pacote para a IDE Lazarus (Free Pascal) que adiciona **Tools > FormExpert...** ao
 menu. Um wizard multi-step lê os campos de um ou mais `TSQLQuery` (ou qualquer
-`TDataSet`) do formulário ativo, sugere o componente visual adequado para cada
+`TDataSet`) do formulário ativo ou de um `TDataModule`, sugere o componente visual adequado para cada
 campo e gera os componentes diretamente no form designer.
 
 ## Funcionalidades
@@ -19,6 +19,8 @@ campo e gera os componentes diretamente no form designer.
   `Validar<NomeDoDataset>: Boolean`, a ser chamada antes de gravar. Uma função já
   existente nunca é sobrescrita.
 - Suporte a múltiplas `TSQLQuery` no mesmo formulário.
+- Datasets de `TDataModule` do projeto, desde que ele esteja aberto no designer.
+  Um `TDataSource` já existente no próprio DataModule é reaproveitado.
 - Reaproveitamento de componentes já existentes ao regerar (pelo
   vínculo `DataSource`/`DataField` ou, nos controles comuns, pelo nome gerado,
   ex.: `EditNOME`).
@@ -44,8 +46,8 @@ Packages > Rebuild IDE...
 
 ## Uso
 
-1. Abra um formulário no designer com pelo menos um `TSQLQuery` (ou outro
-   `TDataSet`) já configurado.
+1. Abra um formulário no designer. O `TSQLQuery` (ou outro `TDataSet`) já
+   configurado pode estar nele ou em um `TDataModule` também aberto.
 2. **Tools > FormExpert...**
 3. Siga os 7 passos do wizard: tipo de componente, dataset(s), mapeamento de
    campos, layout, validação, preview e confirmação.

@@ -53,6 +53,7 @@ type
     procedure RecomputeColumnLayout;
     procedure RunGeneration;
     function  ExportJson: string;
+    procedure AddDataModuleOf(const APath: string);
 
     const STEP_COUNT = 7;
   public
@@ -70,7 +71,7 @@ type
 implementation
 
 uses
-  SysUtils, LazFileUtils, Dialogs,
+  SysUtils, TypInfo, DB, LazFileUtils, Dialogs,
   FormEditingIntf, LazIDEIntf, ProjectIntf, PropEdits, SrcEditorIntf,
   FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_ReuseDetector;
 
@@ -234,6 +235,10 @@ begin
   if ARoot <> nil then
     FModel.TargetFormClassName := ARoot.ClassName;
   TFEComponentGenerator.MeasureTarget(ARoot, FModel);
+  { The same list the Object Inspector offers for a DataSet property. }
+  if GlobalDesignHook <> nil then
+    GlobalDesignHook.GetComponentNames(GetTypeData(TDataSet.ClassInfo),
+      @AddDataModuleOf);
 
   { Create TFrame instances, parent them into the content area }
   FStepMode := TFEStepMode.Create(Self);
@@ -272,6 +277,17 @@ begin
   FStepConfirm.Init(FModel);
 
   GoToStep(1);
+end;
+
+procedure TFEWizardMain.AddDataModuleOf(const APath: string);
+var
+  C: TComponent;
+begin
+  if Pos('.', APath) = 0 then Exit;   // on the form itself
+  C := GlobalDesignHook.GetComponent(APath);
+  if (C <> nil) and (C.Owner is TDataModule) and
+     (FModel.DataModules.IndexOf(C.Owner) < 0) then
+    FModel.DataModules.Add(C.Owner);
 end;
 
 procedure TFEWizardMain.ShowStep(AStep: Integer);

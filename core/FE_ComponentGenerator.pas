@@ -14,7 +14,7 @@ unit FE_ComponentGenerator;
 interface
 
 uses
-  Classes, Controls, Forms, FE_Types, FE_WizardModel, FE_LayoutEngine;
+  Classes, Controls, Forms, CodeCache, FE_Types, FE_WizardModel, FE_LayoutEngine;
 
 type
   TFEComponentGenerator = class
@@ -43,6 +43,8 @@ type
       const AMapping: TFEFieldMapping);
     procedure BindControl(ACtrl: TComponent; const AQConf: TFEQueryConfig;
       const AMapping: TFEFieldMapping);
+    procedure AddDataModulesToUses;
+    function  FormBuffer: TCodeBuffer;
     procedure CreateEventStubs;
     procedure CreateValidation;
   public
@@ -65,7 +67,7 @@ implementation
 uses
   SysUtils, Math, LCLType, StdCtrls, ExtCtrls, ComCtrls,
   DBCtrls, Spin, DateTimePicker, DBDateTimePicker, DB,
-  TypInfo, CodeCache, CodeToolManager,
+  TypInfo, CodeToolManager,
   FormEditingIntf, LazIDEIntf, PropEdits, ComponentEditors, ComponentReg,
   ProjectIntf,
   FE_FieldMapper, FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter,
@@ -229,6 +231,7 @@ begin
     FDesigner.Modified;
   end;
 
+  if FModel.Mode = cmDataAware then AddDataModulesToUses;
   if FModel.GenerateEventStubs then CreateEventStubs;
 
   { The undo steps store a snapshot, so they come after all properties. }
@@ -259,10 +262,11 @@ begin
   begin
     QConf := FModel.GetQuery(QI);
     if Length(QConf.Fields) = 0 then Continue;
-    DatasetComp := FRoot.FindComponent(QConf.QueryComponentName);
+    DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
+      QConf.QueryComponentName);
     if not (DatasetComp is TDataSet) then
     begin
-      FMessages.Add(Format('Dataset %s não encontrado no formulário.',
+      FMessages.Add(Format('Dataset %s não encontrado.',
         [QConf.QueryComponentName]));
       Continue;
     end;
@@ -273,10 +277,14 @@ begin
     begin
       DSComp := MakeComponent(FRoot, 'TDataSource', 0, 0, 0, 0);
       if DSComp = nil then Continue;
-      { Next to the dataset. }
-      DSComp.DesignInfo := LeftTopToDesignInfo(
-        SmallInt(LongRec(DatasetComp.DesignInfo).Lo) + Scale(56),
-        SmallInt(LongRec(DatasetComp.DesignInfo).Hi));
+      if DatasetComp.Owner = FRoot then
+        { Next to the dataset. }
+        DSComp.DesignInfo := LeftTopToDesignInfo(
+          SmallInt(LongRec(DatasetComp.DesignInfo).Lo) + Scale(56),
+          SmallInt(LongRec(DatasetComp.DesignInfo).Hi))
+      else
+        DSComp.DesignInfo := LeftTopToDesignInfo(
+          Scale(FE_MARGIN + QI * 56), Scale(FE_MARGIN));
       TDataSource(DSComp).DataSet := TDataSet(DatasetComp);
       QConf.DataSourceName := DSComp.Name;
     end;
@@ -491,13 +499,49 @@ var
 begin
   if IsPublishedProp(ACtrl, 'DataSource') and (AQConf.DataSourceName <> '') then
   begin
-    DSComp := FRoot.FindComponent(AQConf.DataSourceName);
+    DSComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
+      AQConf.DataSourceName);
     if (DSComp <> nil) and (GetObjectProp(ACtrl, 'DataSource') <> DSComp) then
       SetObjectProp(ACtrl, 'DataSource', DSComp);
   end;
   if IsPublishedProp(ACtrl, 'DataField') and
      (GetStrProp(ACtrl, 'DataField') <> AMapping.FieldName) then
     SetStrProp(ACtrl, 'DataField', AMapping.FieldName);
+end;
+
+{ The code of the form, including unsaved changes in the editor, or nil. }
+function TFEComponentGenerator.FormBuffer: TCodeBuffer;
+var
+  ProjFile: TLazProjectFile;
+begin
+  Result := nil;
+  if not LazarusIDE.BeginCodeTools then Exit;
+  ProjFile := LazarusIDE.GetProjectFileWithDesigner(FDesigner);
+  if ProjFile <> nil then
+    Result := CodeToolBoss.LoadFile(ProjFile.Filename, False, False);
+end;
+
+procedure TFEComponentGenerator.AddDataModulesToUses;
+var
+  QI: Integer;
+  DatasetComp: TComponent;
+  ProjFile: TLazProjectFile;
+  Buf: TCodeBuffer;
+begin
+  Buf := nil;
+  for QI := 0 to FModel.QueryCount - 1 do
+  begin
+    DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
+      FModel.GetQuery(QI).QueryComponentName);
+    if (DatasetComp = nil) or (DatasetComp.Owner = FRoot) then Continue;
+    ProjFile := LazarusIDE.GetProjectFileWithRootComponent(DatasetComp.Owner);
+    if Buf = nil then Buf := FormBuffer;
+    if (ProjFile = nil) or (Buf = nil) then
+      FMessages.Add(Format('Inclua a unit de %s no uses do formulário.',
+        [DatasetComp.Owner.Name]))
+    else
+      TFESourceWriter.EnsureUnitInImplementation(Buf, ProjFile.Unit_Name);
+  end;
 end;
 
 { Only for controls created now; reused ones keep their events. }
@@ -509,7 +553,12 @@ var
   Ctrl: TComponent;
   Prop: PPropInfo;
   Method: TMethod;
+  Name: string;
+  Names: TStringList;
+  Buf: TCodeBuffer;
 begin
+  Names := TStringList.Create;
+  try
   for QI := 0 to FModel.QueryCount - 1 do
     for FI := 0 to High(FModel.GetQuery(QI).Fields) do
     begin
@@ -529,8 +578,8 @@ begin
       begin
         Prop := GetPropInfo(Ctrl, Events[EI], [tkMethod]);
         if Prop = nil then Continue;   // e.g. TImage has no OnExit
-        Method := GlobalDesignHook.CreateMethod(
-          Ctrl.Name + Copy(Events[EI], 3, MaxInt), Prop^.PropType, Ctrl,
+        Name := Ctrl.Name + Copy(Events[EI], 3, MaxInt);
+        Method := GlobalDesignHook.CreateMethod(Name, Prop^.PropType, Ctrl,
           Ctrl.ClassName + '.' + Prop^.Name);
         if Method.Code = nil then
           { JIT methods have only Data; both nil means failure. }
@@ -541,8 +590,19 @@ begin
             Continue;
           end;
         SetMethodProp(Ctrl, Prop, Method);
+        Names.Add(Name);
       end;
     end;
+
+    if Names.Count > 0 then
+    begin
+      Buf := FormBuffer;
+      if Buf <> nil then
+        TFESourceWriter.FillEmptyMethods(Buf, FRoot.ClassName, Names);
+    end;
+  finally
+    Names.Free;
+  end;
 end;
 
 procedure TFEComponentGenerator.CreateValidation;
@@ -550,7 +610,6 @@ var
   QI: Integer;
   QConf: TFEQueryConfig;
   Source, Name, Error: string;
-  ProjFile: TLazProjectFile;
   Buf: TCodeBuffer;
 begin
   Buf := nil;
@@ -563,13 +622,7 @@ begin
 
     if Buf = nil then
     begin
-      { Copies unsaved editor text into the code buffers. }
-      if LazarusIDE.BeginCodeTools then
-      begin
-        ProjFile := LazarusIDE.GetProjectFileWithDesigner(FDesigner);
-        if ProjFile <> nil then
-          Buf := CodeToolBoss.LoadFile(ProjFile.Filename, False, False);
-      end;
+      Buf := FormBuffer;
       if Buf = nil then
       begin
         FMessages.Add('Código de validação não gerado: unit do formulário não encontrada.');

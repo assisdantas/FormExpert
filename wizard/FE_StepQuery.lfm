@@ -30,7 +30,7 @@ object FEStepQuery: TFEStepQuery
     Width = 548
     Height = 34
     Anchors = [akLeft, akBottom, akRight]
-    Caption = 'Caso os campos não apareçam, certifique-se de que os FieldDefs estão preenchidos no componente.'
+    Caption = 'Datasets de um TDataModule só aparecem com ele aberto no designer. Se os campos não aparecerem, verifique se os FieldDefs do dataset estão preenchidos.'
     WordWrap = True
   end
 end

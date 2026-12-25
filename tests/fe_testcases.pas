@@ -41,6 +41,8 @@ type
     procedure ValidationStandard;
     procedure ValidationNothing;
     procedure AddMethodToSource;
+    procedure FillEmptyMethods;
+    procedure DataModulePaths;
   end;
 
 implementation
@@ -425,6 +427,94 @@ begin
   AssertTrue('declared', Pos('function Validar: Boolean;', Buf.Source) > 0);
   AssertTrue('second time', TFESourceWriter.AddMethod(Buf, 'TForm1', 'Validar',
     'function Validar: Boolean;', Body, Error) = amAlreadyExists);
+end;
+
+procedure TFormExpertTests.FillEmptyMethods;
+var
+  Buf: TCodeBuffer;
+  Names: TStringList;
+  P: Integer;
+begin
+  Buf := CodeToolBoss.CreateFile('fe_dummy2.pas');
+  Buf.Source := 'unit fe_dummy2;'#10'{$mode objfpc}{$H+}'#10'interface'#10 +
+    'type'#10'  TForm1 = class(TObject)'#10 +
+    '    procedure EditAChange(Sender: TObject);'#10 +
+    '    procedure EditAExit(Sender: TObject);'#10 +
+    '    procedure Outro(Sender: TObject);'#10'  end;'#10'implementation'#10 +
+    'procedure TForm1.EditAChange(Sender: TObject);'#10'begin'#10#10'end;'#10 +
+    'procedure TForm1.EditAExit(Sender: TObject);'#10'begin'#10'  Free;'#10'end;'#10 +
+    'procedure TForm1.Outro(Sender: TObject);'#10'begin'#10'end;'#10'end.'#10;
+  Names := TStringList.Create;
+  try
+    Names.Add('EditAChange');
+    Names.Add('EditAExit');
+    TFESourceWriter.FillEmptyMethods(Buf, 'TForm1', Names);
+    P := Pos('// Escreva', Buf.Source);
+    AssertTrue('filled', P > Pos('TForm1.EditAChange', Buf.Source));
+    AssertTrue('in the first method', P < Pos('TForm1.EditAExit', Buf.Source));
+    AssertEquals('only once', 0, Pos('// Escreva', Copy(Buf.Source, P + 1, MaxInt)));
+    { A second run finds nothing empty. }
+    TFESourceWriter.FillEmptyMethods(Buf, 'TForm1', Names);
+    AssertEquals('again', 0, Pos('// Escreva', Copy(Buf.Source, P + 1, MaxInt)));
+  finally
+    Names.Free;
+  end;
+  TFESourceWriter.EnsureUnitInImplementation(Buf, 'udm');
+  AssertTrue('uses', Pos('udm', Buf.Source) > Pos('implementation', Buf.Source));
+end;
+
+procedure TFormExpertTests.DataModulePaths;
+var
+  Root, Module: TComponent;
+  Q1, Q2: TBufDataset;
+  Src: TDataSource;
+  E: TDBEdit;
+  List: TStringList;
+  Modules: TFPList;
+begin
+  Root    := TComponent.Create(nil);
+  Module  := TComponent.Create(nil);
+  Modules := TFPList.Create;
+  List    := nil;
+  try
+    Root.Name   := 'Form1';
+    Module.Name := 'DM';
+    Modules.Add(Module);
+    Q1 := TBufDataset.Create(Root);
+    Q1.Name := 'Q';
+    Q2 := TBufDataset.Create(Module);
+    Q2.Name := 'Q';
+    List := TFEQueryInspector.FindDatasets(Root, Modules);
+    AssertEquals('Q,DM.Q', List.CommaText);
+    AssertTrue(TFEQueryInspector.FindByPath(Root, Modules, 'Q') = Q1);
+    AssertTrue(TFEQueryInspector.FindByPath(Root, Modules, 'dm.q') = Q2);
+    AssertTrue(TFEQueryInspector.FindByPath(Root, Modules, 'X.Q') = nil);
+
+    AssertEquals('', TFEQueryInspector.FindDataSourceName(Root, Q2));
+    Src := TDataSource.Create(Module);
+    Src.Name := 'Src';
+    Src.DataSet := Q2;
+    AssertEquals('DM.Src', TFEQueryInspector.FindDataSourceName(Root, Q2));
+
+    { Same dataset name on the form and in the module. }
+    AddQuery('Q', 1);
+    AddQuery('DM.Q', 1);
+    E := TDBEdit.Create(Root);
+    E.Name := 'E';
+    E.DataSource := Src;
+    E.DataField := 'F0';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+    AssertEquals('E', FModel.GetQuery(1).Fields[0].ExistingComponentName);
+    AssertEquals('DM.Q', FModel.NewTabCaption('Q', 'DM.Q'));
+    AssertEquals('R', FModel.NewTabCaption('R', 'DM.R'));
+    AssertEquals('ValidarDM_Q', TFEValidationBuilder.MethodName(FModel.GetQuery(1)));
+  finally
+    List.Free;
+    Modules.Free;
+    Root.Free;
+    Module.Free;
+  end;
 end;
 
 initialization

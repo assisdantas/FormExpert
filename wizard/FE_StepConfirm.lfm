@@ -22,9 +22,13 @@ object FEStepConfirm: TFEStepConfirm
     Width = 564
     Height = 272
     Anchors = [akLeft, akTop, akRight, akBottom]
+    Font.Name = 'Courier New'
+    Font.Pitch = fpFixed
+    ParentFont = False
     ReadOnly = True
-    ScrollBars = ssVertical
+    ScrollBars = ssAutoBoth
     TabOrder = 0
+    WordWrap = False
   end
   object ChkEventStubs: TCheckBox
     Left = 8

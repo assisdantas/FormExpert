@@ -9,20 +9,30 @@ uses
 
 type
   { Reads TSQLQuery (and any TDataSet descendant) components from a TComponent
-    root, typically the LookupRoot of the active form designer. }
+    root, typically the LookupRoot of the active form designer, and from the
+    data modules open in the IDE.
+
+    A component is identified by its path as seen from the form: "SQLQuery1"
+    on the form itself, "DataModule1.SQLQuery1" elsewhere. }
   TFEQueryInspector = class
   public
-    { Returns a TStringList where Objects[i] = TDataSet instance.
-      Caller owns the returned list. }
-    class function FindDatasets(ARoot: TComponent): TStringList;
+    { Returns the paths, where Objects[i] = TDataSet instance.
+      Caller owns the returned list. ADataModules may be nil. }
+    class function FindDatasets(ARoot: TComponent;
+      ADataModules: TFPList = nil): TStringList;
+
+    class function ComponentPath(ARoot, AComp: TComponent): string;
+    { The component with that path, or nil. }
+    class function FindByPath(ARoot: TComponent; ADataModules: TFPList;
+      const APath: string): TComponent;
 
     { Reads FieldDefs from ADataset and returns a TFEFieldMappings array.
       Calls FieldDefs.Update if the dataset is not active. }
     class function ReadFieldMappings(ADataset: TDataSet;
       AMode: TFEComponentMode): TFEFieldMappings;
 
-    { Returns the name of the TDataSource linked to ADataset in ARoot,
-      or an empty string if none is found. }
+    { Returns the path of the TDataSource linked to ADataset, in ARoot or else
+      next to the dataset, or an empty string if none is found. }
     class function FindDataSourceName(ARoot: TComponent;
       ADataset: TDataSet): string;
   end;
@@ -32,18 +42,52 @@ implementation
 uses
   SysUtils, FE_FieldMapper;
 
-class function TFEQueryInspector.FindDatasets(ARoot: TComponent): TStringList;
+class function TFEQueryInspector.FindDatasets(ARoot: TComponent;
+  ADataModules: TFPList): TStringList;
+
+  procedure AddFrom(AOwner: TComponent);
+  var
+    I: Integer;
+  begin
+    for I := 0 to AOwner.ComponentCount - 1 do
+      if AOwner.Components[I] is TDataSet then
+        Result.AddObject(ComponentPath(ARoot, AOwner.Components[I]),
+          AOwner.Components[I]);
+  end;
+
 var
-  I: Integer;
-  C: TComponent;
+  M: Integer;
 begin
   Result := TStringList.Create;
   if ARoot = nil then Exit;
-  for I := 0 to ARoot.ComponentCount - 1 do
+  AddFrom(ARoot);
+  if ADataModules <> nil then
+    for M := 0 to ADataModules.Count - 1 do
+      AddFrom(TComponent(ADataModules[M]));
+end;
+
+class function TFEQueryInspector.ComponentPath(ARoot, AComp: TComponent): string;
+begin
+  Result := AComp.Name;
+  if (AComp.Owner <> nil) and (AComp.Owner <> ARoot) then
+    Result := AComp.Owner.Name + '.' + Result;
+end;
+
+class function TFEQueryInspector.FindByPath(ARoot: TComponent;
+  ADataModules: TFPList; const APath: string): TComponent;
+var
+  P, M: Integer;
+  Module: TComponent;
+begin
+  P := Pos('.', APath);
+  if P = 0 then Exit(ARoot.FindComponent(APath));
+  Result := nil;
+  if ADataModules = nil then Exit;
+  for M := 0 to ADataModules.Count - 1 do
   begin
-    C := ARoot.Components[I];
-    if C is TDataSet then
-      Result.AddObject(C.Name, C);
+    Module := TComponent(ADataModules[M]);
+    if SameText(Module.Name, Copy(APath, 1, P - 1)) then
+      Exit(Module.FindComponent(Copy(APath, P + 1, MaxInt)));
   end;
 end;
 
@@ -124,26 +168,23 @@ end;
 
 class function TFEQueryInspector.FindDataSourceName(ARoot: TComponent;
   ADataset: TDataSet): string;
-var
-  I:  Integer;
-  C:  TComponent;
-  DS: TDataSource;
-begin
-  Result := '';
-  if ARoot = nil then Exit;
-  for I := 0 to ARoot.ComponentCount - 1 do
+
+  function FindIn(AOwner: TComponent): string;
+  var
+    I: Integer;
   begin
-    C := ARoot.Components[I];
-    if C is TDataSource then
-    begin
-      DS := TDataSource(C);
-      if DS.DataSet = ADataset then
-      begin
-        Result := C.Name;
-        Exit;
-      end;
-    end;
+    Result := '';
+    if AOwner = nil then Exit;
+    for I := 0 to AOwner.ComponentCount - 1 do
+      if (AOwner.Components[I] is TDataSource) and
+         (TDataSource(AOwner.Components[I]).DataSet = ADataset) then
+        Exit(ComponentPath(ARoot, AOwner.Components[I]));
   end;
+
+begin
+  Result := FindIn(ARoot);
+  if (Result = '') and (ADataset.Owner <> ARoot) then
+    Result := FindIn(ADataset.Owner);
 end;
 
 end.
