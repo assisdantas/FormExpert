@@ -277,7 +277,7 @@ begin
   if Result then
     SaveToModel
   else
-    ShowMessage(Error);
+    MessageDlg('FormExpert', Error, mtWarning, [mbOK], 0);
 end;
 
 end.

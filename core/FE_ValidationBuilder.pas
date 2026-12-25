@@ -54,7 +54,7 @@ var
     Body := Body +
       '  if ' + ACondition + ' then' + LineEnding +
       '  begin' + LineEnding +
-      '    ShowMessage(' + QuotedStr(AMessage) + ');' + LineEnding +
+      '    MessageDlg(' + QuotedStr(AMessage) + ', mtWarning, [mbOK], 0);' + LineEnding +
       '    Exit;' + LineEnding +
       '  end;' + LineEnding;
   end;

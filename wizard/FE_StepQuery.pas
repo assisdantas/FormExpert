@@ -177,7 +177,7 @@ begin
       AnyChecked := True;
   if not AnyChecked then
   begin
-    ShowMessage('Selecione ao menos um dataset.');
+    MessageDlg('FormExpert', 'Selecione ao menos um dataset.', mtWarning, [mbOK], 0);
     Exit;
   end;
 
@@ -188,9 +188,9 @@ begin
       Empty := Empty + LineEnding + '  ' + FModel.GetQuery(I).QueryComponentName;
   if Empty <> '' then
   begin
-    ShowMessage('Não foi possível ler os campos de:' + Empty + LineEnding +
+    MessageDlg('FormExpert', 'Não foi possível ler os campos de:' + Empty + LineEnding +
       LineEnding + 'Crie os campos no editor de campos do dataset ou conecte ' +
-      'o banco em tempo de projeto.');
+      'o banco em tempo de projeto.', mtWarning, [mbOK], 0);
     Exit;
   end;
   Result := True;

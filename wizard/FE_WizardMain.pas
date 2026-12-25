@@ -71,7 +71,7 @@ implementation
 
 uses
   SysUtils, LazFileUtils, Dialogs,
-  FormEditingIntf, LazIDEIntf, ProjectIntf,
+  FormEditingIntf, LazIDEIntf, ProjectIntf, PropEdits, SrcEditorIntf,
   FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_ReuseDetector;
 
 const
@@ -460,6 +460,25 @@ begin
   end;
 end;
 
+{ GetCurrentDesigner follows the selection, which the IDE clears on Undo.
+  Without one, use the form of the unit shown in the source editor. }
+function FindActiveDesigner: TIDesigner;
+var
+  Editor: TSourceEditorInterface;
+begin
+  Result := FormEditingHook.GetCurrentDesigner;
+  if (Result <> nil) and (Result.LookupRoot <> nil) then Exit;
+
+  Result := nil;
+  if SourceEditorManagerIntf = nil then Exit;
+  Editor := SourceEditorManagerIntf.ActiveEditor;
+  if Editor = nil then Exit;
+  Result := Editor.GetDesigner(False);
+  { The generator goes through GlobalDesignHook, which follows the selection. }
+  if (Result <> nil) and (Result.LookupRoot <> nil) and (GlobalDesignHook <> nil) then
+    GlobalDesignHook.SelectOnlyThis(Result.LookupRoot);
+end;
+
 class function TFEWizardMain.RunWizard: Boolean;
 var
   W:        TFEWizardMain;
@@ -472,21 +491,25 @@ begin
 
   if FormEditingHook = nil then
   begin
-    ShowMessage('FormExpert: nenhum form designer ativo.');
+    MessageDlg('FormExpert', 'Nenhum form designer ativo.', mtWarning, [mbOK], 0);
     Exit;
   end;
 
-  CurDsgn := FormEditingHook.GetCurrentDesigner;
+  CurDsgn := FindActiveDesigner;
   if (CurDsgn = nil) or (CurDsgn.LookupRoot = nil) then
   begin
-    ShowMessage('FormExpert: abra um formulário no designer antes de usar o FormExpert.');
+    MessageDlg('FormExpert',
+      'Abra um formulário no designer antes de usar o FormExpert.',
+      mtWarning, [mbOK], 0);
     Exit;
   end;
 
   Root     := CurDsgn.LookupRoot;
   if not (Root is TWinControl) then
   begin
-    ShowMessage('FormExpert: só é possível gerar campos em formulários e frames.');
+    MessageDlg('FormExpert',
+      'Só é possível gerar campos em formulários e frames.',
+      mtWarning, [mbOK], 0);
     Exit;
   end;
   UnitFile := '';
