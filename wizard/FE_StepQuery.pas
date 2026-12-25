@@ -15,14 +15,10 @@ type
     ListDatasets: TCheckListBox;
     LblHint:      TLabel;
   private
-    FModel:    TFEWizardModel;
-    FDatasets: TStringList;   // Objects[i] = TDataSet instance
+    FModel: TFEWizardModel;
 
     procedure BuildList(ARoot: TComponent);
   public
-    constructor Create(AOwner: TComponent); override;
-    destructor  Destroy; override;
-
     { Call once after Create to bind the model and populate the dataset list. }
     procedure Init(AModel: TFEWizardModel; AFormRoot: TComponent);
     procedure LoadFromModel;
@@ -37,18 +33,6 @@ implementation
 uses
   Dialogs, FE_QueryInspector;
 
-constructor TFEStepQuery.Create(AOwner: TComponent);
-begin
-  inherited Create(AOwner);
-  FDatasets := TStringList.Create;
-end;
-
-destructor TFEStepQuery.Destroy;
-begin
-  FDatasets.Free;
-  inherited;
-end;
-
 procedure TFEStepQuery.Init(AModel: TFEWizardModel; AFormRoot: TComponent);
 begin
   FModel := AModel;
@@ -62,21 +46,22 @@ var
   I: Integer;
 begin
   ListDatasets.Clear;
-  FDatasets.Clear;
 
   Found := TFEQueryInspector.FindDatasets(ARoot);
   try
     for I := 0 to Found.Count - 1 do
     begin
       ListDatasets.Items.AddObject(Found[I], Found.Objects[I]);
-      FDatasets.AddObject(Found[I], Found.Objects[I]);
     end;
   finally
     Found.Free;
   end;
 
   if ListDatasets.Count = 0 then
+  begin
     ListDatasets.Items.Add('(nenhum TDataSet encontrado no formulário)');
+    ListDatasets.ItemEnabled[0] := False;
+  end;
 end;
 
 procedure TFEStepQuery.LoadFromModel;
@@ -99,12 +84,53 @@ begin
   end;
 end;
 
+{ Reads the fields again, but keeps what the user already configured for them
+  in this wizard run or in the imported JSON. }
 procedure TFEStepQuery.SaveToModel;
 var
-  I: Integer;
+  Old: array of TFEQueryConfig;
+  Used: array of Boolean;
+
+  function FindField(const AQConf: TFEQueryConfig; const AName: string): Integer;
+  begin
+    Result := High(AQConf.Fields);
+    while (Result >= 0) and not SameText(AQConf.Fields[Result].FieldName, AName) do
+      Dec(Result);
+  end;
+
+  { By name; after an import also a config whose dataset is not on this form and
+    that has a field in common. }
+  function FindOld(const ANew: TFEQueryConfig): Integer;
+  var
+    K, F: Integer;
+  begin
+    for K := 0 to High(Old) do
+      if SameText(Old[K].QueryComponentName, ANew.QueryComponentName) then
+        Exit(K);
+    if FModel.Imported then
+      for K := 0 to High(Old) do
+        if not Used[K] and
+           (ListDatasets.Items.IndexOf(Old[K].QueryComponentName) < 0) then
+          for F := 0 to High(ANew.Fields) do
+            if FindField(Old[K], ANew.Fields[F].FieldName) >= 0 then
+              Exit(K);
+    Result := -1;
+  end;
+
+var
+  I, F, O, OF_: Integer;
   DS: TDataSet;
   QConf: TFEQueryConfig;
+  Kind: TFEFieldKind;
 begin
+  SetLength(Old, FModel.QueryCount);
+  SetLength(Used, FModel.QueryCount);
+  for I := 0 to High(Old) do
+  begin
+    Old[I]  := FModel.GetQuery(I);
+    Used[I] := False;
+  end;
+
   FModel.ClearQueries;
   for I := 0 to ListDatasets.Count - 1 do
   begin
@@ -116,6 +142,24 @@ begin
     QConf.DataSourceName     := TFEQueryInspector.FindDataSourceName(DS.Owner, DS);
     QConf.TabCaption         := ListDatasets.Items[I];
     QConf.Fields             := TFEQueryInspector.ReadFieldMappings(DS, FModel.Mode);
+
+    O := FindOld(QConf);
+    if O >= 0 then
+    begin
+      Used[O] := True;
+      if not SameText(Old[O].TabCaption, Old[O].QueryComponentName) then
+        QConf.TabCaption := Old[O].TabCaption;
+      for F := 0 to High(QConf.Fields) do
+      begin
+        OF_ := FindField(Old[O], QConf.Fields[F].FieldName);
+        if OF_ < 0 then Continue;
+        { The type always comes from the dataset; if it changed, the old
+          component and rules no longer make sense. }
+        Kind := QConf.Fields[F].FieldKind;
+        if Old[O].Fields[OF_].FieldKind = Kind then
+          QConf.Fields[F] := Old[O].Fields[OF_];
+      end;
+    end;
     FModel.AddQuery(QConf);
   end;
 end;
@@ -123,15 +167,33 @@ end;
 function TFEStepQuery.Validate: Boolean;
 var
   I: Integer;
+  AnyChecked: Boolean;
+  Empty: string;
 begin
-  for I := 0 to ListDatasets.Count - 1 do
-    if ListDatasets.Checked[I] then
-    begin
-      Result := True;
-      Exit;
-    end;
   Result := False;
-  ShowMessage('Selecione ao menos um dataset.');
+  AnyChecked := False;
+  for I := 0 to ListDatasets.Count - 1 do
+    if ListDatasets.Checked[I] and (ListDatasets.Items.Objects[I] <> nil) then
+      AnyChecked := True;
+  if not AnyChecked then
+  begin
+    ShowMessage('Selecione ao menos um dataset.');
+    Exit;
+  end;
+
+  SaveToModel;
+  Empty := '';
+  for I := 0 to FModel.QueryCount - 1 do
+    if Length(FModel.GetQuery(I).Fields) = 0 then
+      Empty := Empty + LineEnding + '  ' + FModel.GetQuery(I).QueryComponentName;
+  if Empty <> '' then
+  begin
+    ShowMessage('Não foi possível ler os campos de:' + Empty + LineEnding +
+      LineEnding + 'Crie os campos no editor de campos do dataset ou conecte ' +
+      'o banco em tempo de projeto.');
+    Exit;
+  end;
+  Result := True;
 end;
 
 end.

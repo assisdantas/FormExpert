@@ -2,37 +2,75 @@ unit FE_LayoutEngine;
 
 {$mode objfpc}{$H+}
 
+{ Single source of truth for where everything goes. Both the preview and the
+  component generator consume the same TFELayoutPlan, so what the user sees in
+  Step 6 is what is created. All values are 96-dpi pixels. }
+
 interface
 
 uses
-  FE_Types;
+  Types, FE_Types, FE_WizardModel;
 
 type
+  { One field. Rects are relative to the client area of the owning group. }
+  TFELayoutItem = record
+    QueryIndex: Integer;
+    FieldIndex: Integer;
+    HasLabel:   Boolean;
+    LabelRect:  TRect;
+    CtrlRect:   TRect;
+  end;
+
+  { Caption = '' means the items sit directly on the page (no TGroupBox).
+    Bounds is relative to the page and includes the group box frame. }
+  TFELayoutGroup = record
+    Caption: string;
+    Bounds:  TRect;
+    Items:   array of TFELayoutItem;
+  end;
+
+  TFELayoutPage = record
+    Caption:       string;
+    Groups:        array of TFELayoutGroup;
+    ContentHeight: Integer;
+    UseScrollBox:  Boolean;
+  end;
+
+  TFELayoutPlan = record
+    UseTabs: Boolean;
+    Pages:   array of TFELayoutPage;
+  end;
+
   TFELayoutEngine = class
+  private
+    class procedure LayoutGroup(AModel: TFEWizardModel;
+      var AGroup: TFELayoutGroup; ATop, AWidth: Integer);
   public
-    { Fills ColumnIndex, Width and Height for every mapping according to the
-      chosen LayoutMode and ColumnCount.  Positions (X/Y) are not stored in
-      TFEFieldMapping; they are computed on-the-fly at generation time. }
     class procedure ComputeColumns(var AMappings: TFEFieldMappings;
       AColumnCount: Integer);
 
-    { Returns the pixel height needed to render all mappings given the
-      column count and form width.  Used by the ScrollBox decision. }
-    class function TotalHeight(const AMappings: TFEFieldMappings;
-      AColumnCount, AFormWidth: Integer): Integer;
+    { Check boxes and radio groups show their own caption. }
+    class function HasOwnCaption(const AClassName: string): Boolean;
+    class function ControlHeight(const AMapping: TFEFieldMapping): Integer;
 
-    { True if TotalHeight exceeds AFormHeight. }
-    class function NeedsScrollBox(const AMappings: TFEFieldMappings;
-      AColumnCount, AFormWidth, AFormHeight: Integer): Boolean;
-
-    { Pixel X for a given column index. }
-    class function ColX(AColIndex, AColumnCount, AFormWidth: Integer): Integer;
-
-    { Pixel Y for a given row inside a column. }
-    class function RowY(ARowInCol: Integer): Integer;
+    { Fields with ExistingComponentName <> '' are already on the form and are
+      left out of the plan. }
+    class function BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
   end;
 
+const
+  { Space taken by the TPageControl header/frame, a TGroupBox frame and the
+    vertical scroll bar. }
+  FE_TAB_HEADER_H = 28;
+  FE_TAB_FRAME_W  = 10;
+  FE_GROUP_HEAD_H = 20;
+  FE_GROUP_FRAME  = 4;
+  FE_SCROLLBAR_W  = 20;
+
 implementation
+
+uses
+  SysUtils, StrUtils, Math;
 
 class procedure TFELayoutEngine.ComputeColumns(var AMappings: TFEFieldMappings;
   AColumnCount: Integer);
@@ -44,35 +82,178 @@ begin
     AMappings[I].ColumnIndex := I mod AColumnCount;
 end;
 
-class function TFELayoutEngine.TotalHeight(const AMappings: TFEFieldMappings;
-  AColumnCount, AFormWidth: Integer): Integer;
+class function TFELayoutEngine.HasOwnCaption(const AClassName: string): Boolean;
+begin
+  Result := AnsiMatchText(AClassName,
+    ['TCheckBox', 'TDBCheckBox', 'TRadioGroup', 'TDBRadioGroup']);
+end;
+
+class function TFELayoutEngine.ControlHeight(
+  const AMapping: TFEFieldMapping): Integer;
+begin
+  Result := AMapping.Height;
+  { FE_CTRL_H is the untouched default: pick one that suits the class. }
+  if (Result > 0) and (Result <> FE_CTRL_H) then Exit;
+  if AnsiMatchText(AMapping.ComponentClass, ['TMemo', 'TDBMemo']) then
+    Result := 70
+  else if AnsiMatchText(AMapping.ComponentClass, ['TImage', 'TDBImage']) then
+    Result := 100
+  else if AnsiMatchText(AMapping.ComponentClass, ['TRadioGroup', 'TDBRadioGroup']) then
+    Result := 64
+  else
+    Result := FE_CTRL_H;
+end;
+
+class procedure TFELayoutEngine.LayoutGroup(AModel: TFEWizardModel;
+  var AGroup: TFELayoutGroup; ATop, AWidth: Integer);
 var
-  MaxRows: Integer;
+  Cols, ColW, InnerW, I, Col, X, Y, W, H, RowH, LabelH: Integer;
 begin
-  if AColumnCount < 1 then AColumnCount := 1;
-  MaxRows := (Length(AMappings) + AColumnCount - 1) div AColumnCount;
-  Result  := FE_MARGIN + MaxRows * FE_ROW_H + FE_MARGIN;
+  Cols   := Max(AModel.ColumnCount, 1);
+  InnerW := AWidth;
+  if AGroup.Caption <> '' then
+    Dec(InnerW, 2 * (FE_MARGIN + FE_GROUP_FRAME));
+  ColW := Max((InnerW - FE_MARGIN * (Cols + 1)) div Cols, 40);
+
+  Y    := FE_MARGIN;
+  RowH := 0;
+  for I := 0 to High(AGroup.Items) do
+  begin
+    Col := I mod Cols;
+    if (Col = 0) and (I > 0) then
+    begin
+      Inc(Y, RowH + FE_ROW_GAP);
+      RowH := 0;
+    end;
+    X := FE_MARGIN + Col * (ColW + FE_MARGIN);
+    with AModel.GetQuery(AGroup.Items[I].QueryIndex)
+           .Fields[AGroup.Items[I].FieldIndex] do
+    begin
+      W := Width;
+      if W <= 0 then W := FE_CTRL_W;
+    end;
+    W := Min(W, ColW);
+    H := ControlHeight(AModel.GetQuery(AGroup.Items[I].QueryIndex)
+           .Fields[AGroup.Items[I].FieldIndex]);
+
+    { The label slot is kept even without a label, so that check boxes line up
+      with the edits next to them. }
+    LabelH := FE_LABEL_H + 2;
+    AGroup.Items[I].LabelRect := Bounds(X, Y, W, FE_LABEL_H);
+    AGroup.Items[I].CtrlRect  := Bounds(X, Y + LabelH, W, H);
+    RowH := Max(RowH, LabelH + H);
+  end;
+  Inc(Y, RowH + FE_MARGIN);
+
+  if AGroup.Caption <> '' then
+    AGroup.Bounds := Bounds(FE_MARGIN, ATop + FE_MARGIN,
+      AWidth - 2 * FE_MARGIN, Y + FE_GROUP_HEAD_H + FE_GROUP_FRAME)
+  else
+    AGroup.Bounds := Bounds(0, ATop, AWidth, Y);
 end;
 
-class function TFELayoutEngine.NeedsScrollBox(const AMappings: TFEFieldMappings;
-  AColumnCount, AFormWidth, AFormHeight: Integer): Boolean;
-begin
-  Result := TotalHeight(AMappings, AColumnCount, AFormWidth) > AFormHeight;
-end;
-
-class function TFELayoutEngine.ColX(AColIndex, AColumnCount,
-  AFormWidth: Integer): Integer;
+class function TFELayoutEngine.BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
 var
-  ColWidth: Integer;
-begin
-  if AColumnCount < 1 then AColumnCount := 1;
-  ColWidth := (AFormWidth - FE_MARGIN * (AColumnCount + 1)) div AColumnCount;
-  Result   := FE_MARGIN + AColIndex * (ColWidth + FE_MARGIN);
-end;
+  QI, FI, PI, GI, N, Top, PageW, PageH: Integer;
+  QConf: TFEQueryConfig;
+  FM: TFEFieldMapping;
+  PageKey, GroupKey, LastQuery: string;
 
-class function TFELayoutEngine.RowY(ARowInCol: Integer): Integer;
+  function FindPage(const ACaption: string): Integer;
+  begin
+    Result := High(BuildPlan.Pages);
+    while (Result >= 0) and not SameText(BuildPlan.Pages[Result].Caption, ACaption) do
+      Dec(Result);
+    if Result >= 0 then Exit;
+    Result := Length(BuildPlan.Pages);
+    SetLength(BuildPlan.Pages, Result + 1);
+    BuildPlan.Pages[Result].Caption       := ACaption;
+    BuildPlan.Pages[Result].Groups        := nil;
+    BuildPlan.Pages[Result].ContentHeight := 0;
+    BuildPlan.Pages[Result].UseScrollBox  := False;
+  end;
+
+  function FindGroup(APage: Integer; const ACaption: string): Integer;
+  begin
+    Result := High(BuildPlan.Pages[APage].Groups);
+    while (Result >= 0) and
+          not SameText(BuildPlan.Pages[APage].Groups[Result].Caption, ACaption) do
+      Dec(Result);
+    if Result >= 0 then Exit;
+    Result := Length(BuildPlan.Pages[APage].Groups);
+    SetLength(BuildPlan.Pages[APage].Groups, Result + 1);
+    BuildPlan.Pages[APage].Groups[Result].Caption := ACaption;
+    BuildPlan.Pages[APage].Groups[Result].Items   := nil;
+  end;
+
 begin
-  Result := FE_MARGIN + ARowInCol * FE_ROW_H;
+  Result.Pages   := nil;
+  Result.UseTabs := (AModel.LayoutMode = lmTabs) or
+    (AModel.UsePageControl and (AModel.QueryCount > 1));
+
+  for QI := 0 to AModel.QueryCount - 1 do
+  begin
+    QConf     := AModel.GetQuery(QI);
+    LastQuery := IfThen(QConf.TabCaption <> '', QConf.TabCaption,
+      QConf.QueryComponentName);
+    for FI := 0 to High(QConf.Fields) do
+    begin
+      FM := QConf.Fields[FI];
+      if FM.ExistingComponentName <> '' then Continue;
+
+      PageKey := '';
+      if Result.UseTabs then
+      begin
+        PageKey := LastQuery;
+        if (AModel.LayoutMode = lmTabs) and (Trim(FM.TabName) <> '') then
+          PageKey := Trim(FM.TabName);
+      end;
+      GroupKey := '';
+      if AModel.LayoutMode = lmGroups then
+        GroupKey := Trim(FM.GroupName);
+
+      PI := FindPage(PageKey);
+      GI := FindGroup(PI, GroupKey);
+      N  := Length(Result.Pages[PI].Groups[GI].Items);
+      SetLength(Result.Pages[PI].Groups[GI].Items, N + 1);
+      Result.Pages[PI].Groups[GI].Items[N].QueryIndex := QI;
+      Result.Pages[PI].Groups[GI].Items[N].FieldIndex := FI;
+      Result.Pages[PI].Groups[GI].Items[N].HasLabel   :=
+        not HasOwnCaption(FM.ComponentClass);
+    end;
+  end;
+
+  PageW := AModel.TargetWidth;
+  PageH := AModel.TargetHeight;
+  if Result.UseTabs then
+  begin
+    Dec(PageW, 2 * FE_MARGIN + FE_TAB_FRAME_W);
+    Dec(PageH, 2 * FE_MARGIN + FE_TAB_HEADER_H);
+  end;
+
+  for PI := 0 to High(Result.Pages) do
+  begin
+    Top := 0;
+    for GI := 0 to High(Result.Pages[PI].Groups) do
+    begin
+      LayoutGroup(AModel, Result.Pages[PI].Groups[GI], Top, PageW);
+      Top := Result.Pages[PI].Groups[GI].Bounds.Bottom;
+    end;
+
+    if AModel.UseScrollBox and (Top > PageH) then
+    begin
+      { Lay out again, leaving room for the scroll bar. }
+      Result.Pages[PI].UseScrollBox := True;
+      Top := 0;
+      for GI := 0 to High(Result.Pages[PI].Groups) do
+      begin
+        LayoutGroup(AModel, Result.Pages[PI].Groups[GI], Top,
+          PageW - FE_SCROLLBAR_W);
+        Top := Result.Pages[PI].Groups[GI].Bounds.Bottom;
+      end;
+    end;
+    Result.Pages[PI].ContentHeight := Top;
+  end;
 end;
 
 end.

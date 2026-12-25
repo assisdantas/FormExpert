@@ -2,116 +2,64 @@ unit FE_SourceWriter;
 
 {$mode objfpc}{$H+}
 
-{ Wraps CodeToolBoss calls to modify the Pascal source of the active form unit.
-  Only uses methods that exist on TCodeToolManager across Lazarus 2.x / 3.x. }
+{ Source changes the IDE does not do by itself. Published variables and the
+  uses clause of the created components are handled by the IDE, triggered by
+  GlobalDesignHook.PersistentAdded (see FE_ComponentGenerator). }
 
 interface
 
 uses
-  Classes;
+  CodeCache;
 
 type
+  TFEAddMethodResult = (amAdded, amAlreadyExists, amFailed);
+
   TFESourceWriter = class
   public
-    { Ensures AUnitName appears in the main uses section of AUnitFile. }
-    procedure EnsureUnitInUses(const AUnitFile, AUnitName: string);
-
-    { Adds "ACompName: ACompClass;" to the published section of AFormClass. }
-    procedure AddPublishedVar(const AUnitFile, AFormClass,
-      ACompName, ACompClass: string);
-
-    { Inserts a bare method stub into the implementation section.
-      Uses direct buffer search+insert — works across all Lazarus versions. }
-    procedure AddMethodStub(const AUnitFile, AFormClass,
-      AMethodName, AMethodSignature: string);
-
-    { Saves the code buffer and signals the IDE to reload open editors. }
-    procedure Apply(const AUnitFile: string);
+    { Declares AHeader (e.g. "function Validar: Boolean;") in the public
+      section of AFormClass and inserts ABody, the whole method, into the
+      implementation. An existing method of that name is never touched. }
+    class function AddMethod(ABuf: TCodeBuffer; const AFormClass, AName,
+      AHeader, ABody: string; out AError: string): TFEAddMethodResult;
+    class procedure EnsureUnitInUses(ABuf: TCodeBuffer; const AUnitName: string);
   end;
 
 implementation
 
 uses
-  SysUtils,
-  CodeToolManager, CodeCache,
-  LazIDEIntf;
+  SysUtils, CodeToolManager, CodeCompletionTool;
 
-{ ---- helpers ---- }
-
-function LoadBuffer(const AUnitFile: string): TCodeBuffer;
+class procedure TFESourceWriter.EnsureUnitInUses(ABuf: TCodeBuffer;
+  const AUnitName: string);
 begin
-  Result := CodeToolBoss.LoadFile(AUnitFile, True, False);
+  CodeToolBoss.AddUnitToMainUsesSectionIfNeeded(ABuf, AUnitName, '');
 end;
 
-{ ---- TFESourceWriter ---- }
-
-procedure TFESourceWriter.EnsureUnitInUses(const AUnitFile, AUnitName: string);
+class function TFESourceWriter.AddMethod(ABuf: TCodeBuffer; const AFormClass,
+  AName, AHeader, ABody: string; out AError: string): TFEAddMethodResult;
 var
-  Buf: TCodeBuffer;
+  Tool: TCodeTool;
+  CleanDef: string;
 begin
-  Buf := LoadBuffer(AUnitFile);
-  if Buf = nil then Exit;
-  CodeToolBoss.AddUnitToMainUsesSection(Buf, AUnitName, '');
-end;
-
-procedure TFESourceWriter.AddPublishedVar(const AUnitFile, AFormClass,
-  ACompName, ACompClass: string);
-var
-  Buf: TCodeBuffer;
-begin
-  Buf := LoadBuffer(AUnitFile);
-  if Buf = nil then Exit;
-  { TCodeToolManager.AddPublishedVariable exists in Lazarus 2.x and 3.x }
-  CodeToolBoss.AddPublishedVariable(Buf, AFormClass, ACompName, ACompClass);
-end;
-
-procedure TFESourceWriter.AddMethodStub(const AUnitFile, AFormClass,
-  AMethodName, AMethodSignature: string);
-var
-  Buf:       TCodeBuffer;
-  Source:    string;
-  ImplMark:  string;
-  InsertPos: Integer;
-  Stub:      string;
-begin
-  Buf := LoadBuffer(AUnitFile);
-  if Buf = nil then Exit;
-
-  Source := Buf.Source;
-
-  { Avoid duplicates }
-  if Pos(AMethodName, Source) > 0 then Exit;
-
-  { Find "implementation" keyword to anchor the insert point }
-  ImplMark  := LowerCase('implementation');
-  InsertPos := Pos(ImplMark, LowerCase(Source));
-  if InsertPos = 0 then Exit;
-
-  { Move past "implementation" line }
-  InsertPos := InsertPos + Length('implementation');
-  while (InsertPos <= Length(Source)) and
-        (Source[InsertPos] in [#10, #13]) do
-    Inc(InsertPos);
-
-  { Build stub }
-  Stub := LineEnding +
-    AMethodSignature + ';' + LineEnding +
-    'begin' + LineEnding +
-    '  { TODO: ' + AFormClass + '.' + AMethodName + ' }' + LineEnding +
-    'end;' + LineEnding + LineEnding;
-
-  Buf.Replace(InsertPos - 1, 0, Stub);
-end;
-
-procedure TFESourceWriter.Apply(const AUnitFile: string);
-var
-  Buf: TCodeBuffer;
-begin
-  Buf := CodeToolBoss.FindFile(AUnitFile);
-  if Buf <> nil then
-    Buf.Save;
-  if LazarusIDE <> nil then
-    LazarusIDE.DoOpenEditorFile(AUnitFile, -1, -1, []);
+  Result := amFailed;
+  AError := '';
+  if not CodeToolBoss.InitClassCompletion(ABuf, AFormClass, Tool) then
+  begin
+    AError := CodeToolBoss.ErrorMessage;
+    Exit;
+  end;
+  { Unlike the methods of CodeToolBoss, those of the tool raise exceptions,
+    e.g. for syntax errors in the unit. }
+  try
+    CleanDef := UpperCase(AName) + ';';
+    if Tool.ProcExistsInCodeCompleteClass(CleanDef, False) then
+      Exit(amAlreadyExists);
+    Tool.AddClassInsertion(CleanDef, AHeader, AName, ncpPublicProcs, nil, ABody);
+    if Tool.ApplyClassCompletion(True) then
+      Result := amAdded;
+  except
+    on E: Exception do AError := E.Message;
+  end;
 end;
 
 end.

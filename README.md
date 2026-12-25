@@ -14,11 +14,14 @@ campo e gera os componentes diretamente no form designer.
 - Criação automática de um `TDataSource` vinculado ao dataset quando nenhum já
   existe no formulário, associando-o aos componentes data-aware gerados.
 - Organização em colunas, abas (`TPageControl`/`TTabSheet`) ou grupos
-  (`TGroupBox`/`TPanel`), com `TScrollBox` automático para muitos campos.
-- Validação de campos (obrigatório, min/max) com geração do código Pascal
-  correspondente.
+  (`TGroupBox`), com `TScrollBox` quando os campos não cabem no formulário.
+- Validação de campos (obrigatório, min/max): gera na classe do form uma função
+  `Validar<NomeDoDataset>: Boolean`, a ser chamada antes de gravar. Uma função já
+  existente nunca é sobrescrita.
 - Suporte a múltiplas `TSQLQuery` no mesmo formulário.
-- Reaproveitamento de componentes já existentes ao regerar (detecta pelo nome).
+- Reaproveitamento de componentes já existentes ao regerar (pelo
+  vínculo `DataSource`/`DataField` ou, nos controles comuns, pelo nome gerado,
+  ex.: `EditNOME`).
 - Preview visual do formulário antes de aplicar as mudanças.
 - Import/export da configuração do wizard como JSON, para reutilizar o mesmo
   mapeamento em outros formulários.
@@ -48,6 +51,13 @@ Packages > Rebuild IDE...
    campos, layout, validação, preview e confirmação.
 4. Clique em **Gerar** — os componentes são criados no form designer via
    `FormEditingHook`, preservando Undo nativo do Lazarus.
+
+## Testes
+
+```
+lazbuild tests\formexpert_tests.lpi
+tests\lib\formexpert_tests.exe -a --format=plain
+```
 
 ## Requisitos
 

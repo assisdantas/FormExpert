@@ -15,6 +15,8 @@ type
 
   TFEValidationRule = record
     Required:   Boolean;
+    HasMin:     Boolean;   // False = no lower limit (MinValue is ignored)
+    HasMax:     Boolean;   // False = no upper limit (MaxValue is ignored)
     MinValue:   Extended;
     MaxValue:   Extended;
     MinLength:  Integer;
@@ -37,6 +39,7 @@ type
     EventStubs:            TStringArray;
     ValidationRule:        TFEValidationRule;
     ExistingComponentName: string;  // filled by FE_ReuseDetector
+    GeneratedName:         string;  // control on the form; set by the generator
   end;
 
   TFEFieldMappings = array of TFEFieldMapping;
@@ -55,7 +58,8 @@ const
   FE_CTRL_H   = 22;
   FE_LABEL_H  = 18;
   FE_MARGIN   = 8;
-  FE_ROW_H    = 52;   // label height + control height + vertical padding
+  FE_ROW_GAP  = 10;   // vertical space between two rows
+  FE_MAX_COLUMNS = 6;
 
 implementation
 

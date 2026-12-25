@@ -27,7 +27,7 @@ type
 implementation
 
 uses
-  StrUtils, fpjson, jsonparser;
+  Math, StrUtils, fpjson, jsonparser;
 
 { ---- helpers ---- }
 
@@ -79,11 +79,12 @@ function SerialiseValidation(const R: TFEValidationRule): TJSONObject;
 begin
   Result := TJSONObject.Create([
     'required',   R.Required,
-    'minValue',   R.MinValue,
-    'maxValue',   R.MaxValue,
     'minLength',  R.MinLength,
     'maxLength',  R.MaxLength
   ]);
+  { An absent limit means "no limit". }
+  if R.HasMin then Result.Add('minValue', Double(R.MinValue));
+  if R.HasMax then Result.Add('maxValue', Double(R.MaxValue));
 end;
 
 function SerialiseMapping(const M: TFEFieldMapping): TJSONObject;
@@ -134,7 +135,7 @@ end;
 
 class function TFEJsonSerializer.ModelToJson(AModel: TFEWizardModel): string;
 var
-  Root, Queries: TJSONObject;
+  Root: TJSONObject;
   QArr: TJSONArray;
   I: Integer;
 begin
@@ -149,6 +150,7 @@ begin
     'useScrollBox',            AModel.UseScrollBox,
     'usePageControl',          AModel.UsePageControl,
     'generateEventStubs',      AModel.GenerateEventStubs,
+    'generateValidation',      AModel.GenerateValidation,
     'exportJsonAfterGenerate', AModel.ExportJsonAfterGenerate,
     'queries',                 QArr
   ]);
@@ -162,25 +164,40 @@ end;
 class procedure TFEJsonSerializer.JsonToModel(const AJson: string;
   AModel: TFEWizardModel);
 var
+  Data: TJSONData;
   Root, QObj, FObj, VObj: TJSONObject;
   QArr, FArr, StArr: TJSONArray;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
   I, J, K: Integer;
 begin
-  Root := TJSONObject(GetJSON(AJson));
-  if Root = nil then
-    raise EFEJsonError.Create('JSON inválido');
+  Data := nil;
+  try
+    Data := GetJSON(AJson);
+  except
+    on E: Exception do
+      raise EFEJsonError.Create('JSON inválido: ' + E.Message);
+  end;
+  if not (Data is TJSONObject) or
+     (TJSONObject(Data).Find('queries', jtArray) = nil) then
+  begin
+    Data.Free;
+    raise EFEJsonError.Create('O arquivo não é uma configuração do FormExpert.');
+  end;
+
+  Root := TJSONObject(Data);
   try
     if Root.Get('mode', 'dataAware') = 'dataAware' then
       AModel.Mode := cmDataAware
     else
       AModel.Mode := cmStandard;
     AModel.LayoutMode              := StrToLayoutMode(Root.Get('layoutMode', 'columns'));
-    AModel.ColumnCount             := Root.Get('columnCount', 2);
+    AModel.ColumnCount             := 
+      EnsureRange(Root.Get('columnCount', 2), 1, FE_MAX_COLUMNS);
     AModel.UseScrollBox            := Root.Get('useScrollBox', True);
     AModel.UsePageControl          := Root.Get('usePageControl', False);
     AModel.GenerateEventStubs      := Root.Get('generateEventStubs', False);
+    AModel.GenerateValidation      := Root.Get('generateValidation', True);
     AModel.ExportJsonAfterGenerate := Root.Get('exportJsonAfterGenerate', False);
 
     AModel.ClearQueries;
@@ -213,6 +230,7 @@ begin
             FM.Width                 := FObj.Get('width', FE_CTRL_W);
             FM.Height                := FObj.Get('height', FE_CTRL_H);
             FM.ExistingComponentName := '';
+            FM.GeneratedName         := '';
 
             StArr := TJSONArray(FObj.Find('eventStubs', jtArray));
             if StArr <> nil then
@@ -223,12 +241,24 @@ begin
             end else
               SetLength(FM.EventStubs, 0);
 
+            FM.ValidationRule := Default(TFEValidationRule);
             VObj := TJSONObject(FObj.Find('validation', jtObject));
             if VObj <> nil then
             begin
               FM.ValidationRule.Required  := VObj.Get('required',  False);
+              FM.ValidationRule.HasMin    := VObj.Find('minValue', jtNumber) <> nil;
+              FM.ValidationRule.HasMax    := VObj.Find('maxValue', jtNumber) <> nil;
               FM.ValidationRule.MinValue  := VObj.Get('minValue',  0.0);
               FM.ValidationRule.MaxValue  := VObj.Get('maxValue',  0.0);
+              { Files from before the limits were optional stored 0/0 for
+                "no limit". }
+              if (FM.ValidationRule.MinValue = 0) and
+                 (FM.ValidationRule.MaxValue = 0) and
+                 FM.ValidationRule.HasMin and FM.ValidationRule.HasMax then
+              begin
+                FM.ValidationRule.HasMin := False;
+                FM.ValidationRule.HasMax := False;
+              end;
               FM.ValidationRule.MinLength := VObj.Get('minLength', 0);
               FM.ValidationRule.MaxLength := VObj.Get('maxLength', 0);
             end;
@@ -240,6 +270,7 @@ begin
 
         AModel.AddQuery(QConf);
       end;
+    AModel.Imported := True;
   finally
     Root.Free;
   end;

@@ -40,7 +40,6 @@ procedure TFEStepPreview.Init(AModel: TFEWizardModel);
 begin
   FModel    := AModel;
   FRenderer := TFEPreviewRenderer.Create(PaintPreview, FModel);
-  FRenderer.FormWidth := 560;
 end;
 
 procedure TFEStepPreview.Refresh;

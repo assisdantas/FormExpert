@@ -18,7 +18,16 @@ type
     UseScrollBox:            Boolean;
     UsePageControl:          Boolean;
     GenerateEventStubs:      Boolean;
+    GenerateValidation:      Boolean;
     ExportJsonAfterGenerate: Boolean;
+    { True after a JSON import: Step 2 may then apply the imported field
+      settings to a dataset with another name. }
+    Imported:                Boolean;
+    { Free client area of the target form, in 96-dpi pixels. TargetTop is
+      where it starts, below the controls already on the form. }
+    TargetTop:               Integer;
+    TargetWidth:             Integer;
+    TargetHeight:            Integer;
     TargetFormClassName:     string;
     TargetUnitFile:          string;
 
@@ -29,6 +38,7 @@ type
     function  QueryCount: Integer;
     function  GetQuery(AIndex: Integer): TFEQueryConfig;
     procedure SetQuery(AIndex: Integer; const AConfig: TFEQueryConfig);
+    function  IndexOfQuery(const AName: string): Integer;
     function  TotalFieldCount: Integer;
 
     { Rebuild SuggestedClass for every field when mode changes,
@@ -39,7 +49,7 @@ type
 implementation
 
 uses
-  FE_FieldMapper;
+  SysUtils, FE_FieldMapper;
 
 constructor TFEWizardModel.Create;
 begin
@@ -50,7 +60,11 @@ begin
   UseScrollBox            := True;
   UsePageControl          := False;
   GenerateEventStubs      := False;
+  GenerateValidation      := True;
   ExportJsonAfterGenerate := False;
+  Imported                := False;
+  TargetWidth             := 560;
+  TargetHeight            := 400;
   SetLength(FQueries, 0);
 end;
 
@@ -83,6 +97,14 @@ begin
   FQueries[AIndex] := AConfig;
 end;
 
+function TFEWizardModel.IndexOfQuery(const AName: string): Integer;
+begin
+  Result := High(FQueries);
+  while (Result >= 0) and
+        not SameText(FQueries[Result].QueryComponentName, AName) do
+    Dec(Result);
+end;
+
 function TFEWizardModel.TotalFieldCount: Integer;
 var
   I: Integer;
@@ -104,7 +126,13 @@ begin
         Suggested := TFEFieldMapper.KindToComponentClass(FieldKind, Mode);
         SuggestedClass := Suggested;
         if not UserOverridden then
-          ComponentClass := Suggested;
+          ComponentClass := Suggested
+        else
+        begin
+          ComponentClass := TFEFieldMapper.AdaptClassToMode(ComponentClass,
+            FieldKind, Mode);
+          UserOverridden := ComponentClass <> Suggested;
+        end;
       end;
 end;
 

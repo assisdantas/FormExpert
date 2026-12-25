@@ -14,6 +14,7 @@ type
     LblTitle:      TLabel;
     MemoSummary:   TMemo;
     ChkEventStubs: TCheckBox;
+    ChkValidation: TCheckBox;
     ChkExportJson: TCheckBox;
   private
     FModel: TFEWizardModel;
@@ -44,6 +45,7 @@ end;
 procedure TFEStepConfirm.LoadFromModel;
 begin
   ChkEventStubs.Checked := FModel.GenerateEventStubs;
+  ChkValidation.Checked := FModel.GenerateValidation;
   ChkExportJson.Checked := FModel.ExportJsonAfterGenerate;
 end;
 
@@ -79,7 +81,9 @@ begin
           [FM.FieldName,
            FM.ComponentClass,
            FM.LabelCaption,
-           IfThen(FM.ValidationRule.Required, '  [obrigatório]', '')]));
+           IfThen(FM.ValidationRule.Required, '  [obrigatório]', '') +
+           IfThen(FM.ExistingComponentName <> '',
+             '  [mantém ' + FM.ExistingComponentName + ']', '')]));
       end;
       SL.Add('');
     end;
@@ -98,6 +102,7 @@ end;
 procedure TFEStepConfirm.SaveToModel;
 begin
   FModel.GenerateEventStubs      := ChkEventStubs.Checked;
+  FModel.GenerateValidation      := ChkValidation.Checked;
   FModel.ExportJsonAfterGenerate := ChkExportJson.Checked;
 end;
 

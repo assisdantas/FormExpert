@@ -51,7 +51,6 @@ class function TFEQueryInspector.ReadFieldMappings(ADataset: TDataSet;
   AMode: TFEComponentMode): TFEFieldMappings;
 var
   I: Integer;
-  Kind: TFEFieldKind;
   Suggested: string;
 
   procedure FillFromField(AIdx: Integer; const AName: string;
@@ -71,15 +70,23 @@ var
     Result[AIdx].Width                 := FE_CTRL_W;
     Result[AIdx].Height                := FE_CTRL_H;
     Result[AIdx].ExistingComponentName := '';
-    Result[AIdx].ValidationRule.Required  := ARequired;
+    Result[AIdx].GeneratedName         := '';
+    { The database fills auto-increment values, so never demand them. }
+    Result[AIdx].ValidationRule.Required  := ARequired and (AKind <> fkAutoInc);
+    Result[AIdx].ValidationRule.HasMin    := False;
+    Result[AIdx].ValidationRule.HasMax    := False;
     Result[AIdx].ValidationRule.MinValue  := 0;
     Result[AIdx].ValidationRule.MaxValue  := 0;
     Result[AIdx].ValidationRule.MinLength := 0;
-    Result[AIdx].ValidationRule.MaxLength := AMaxLen;
+    { Size only means "characters" for text; it is the scale of BCD fields. }
+    if AKind = fkString then
+      Result[AIdx].ValidationRule.MaxLength := AMaxLen
+    else
+      Result[AIdx].ValidationRule.MaxLength := 0;
   end;
 
 begin
-  SetLength(Result, 0);
+  Result := nil;
 
   { Priority 1: persistent fields created via the FieldEditor (always
     available at design-time, even without an active connection). }

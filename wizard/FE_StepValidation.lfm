@@ -9,7 +9,7 @@ object FEStepValidation: TFEStepValidation
     Width = 580
     Height = 190
     Align = alClient
-    ColCount = 4
+    ColCount = 6
     FixedCols = 0
     FixedRows = 1
     Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goRowSelect]
@@ -27,9 +27,9 @@ object FEStepValidation: TFEStepValidation
     object LblDetail: TLabel
       Left = 8
       Top = 4
-      Width = 300
+      Width = 480
       Height = 18
-      Caption = 'Validação do campo selecionado:'
+      Caption = 'Validação do campo selecionado (vazio ou 0 no tamanho = sem limite):'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clWindowText
       Font.Height = -13

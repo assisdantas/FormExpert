@@ -16,6 +16,7 @@ type
     FModel:      TFEWizardModel;
     FStep:       Integer;
     FFormRoot:   TComponent;
+    FDesigner:   TIDesigner;
 
     { Steps (TFrame subclasses) }
     FStepMode:       TFEStepMode;
@@ -46,10 +47,12 @@ type
     procedure BtnNextClick(Sender: TObject);
     procedure BtnBackClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
+    procedure SaveCurrentStep;
     procedure UpdateNavButtons;
     function  ValidateCurrentStep: Boolean;
     procedure RecomputeColumnLayout;
     procedure RunGeneration;
+    function  ExportJson: string;
 
     const STEP_COUNT = 7;
   public
@@ -57,7 +60,8 @@ type
     destructor Destroy; override;
 
     { Set the form root (LookupRoot from the designer) before showing. }
-    procedure SetFormRoot(ARoot: TComponent; const AUnitFile: string);
+    procedure SetFormRoot(ADesigner: TIDesigner; ARoot: TComponent;
+      const AUnitFile: string);
 
     { Creates the wizard, runs it modally and frees it. }
     class function RunWizard: Boolean;
@@ -66,9 +70,9 @@ type
 implementation
 
 uses
-  SysUtils, StrUtils, Dialogs,
-  FormEditingIntf, LazIDEIntf, SrcEditorIntf,
-  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine;
+  SysUtils, LazFileUtils, Dialogs,
+  FormEditingIntf, LazIDEIntf, ProjectIntf,
+  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_ReuseDetector;
 
 const
   StepTitles: array[1..7] of string = (
@@ -101,8 +105,8 @@ end;
 
 destructor TFEWizardMain.Destroy;
 begin
+  inherited Destroy;   // frees the steps, which refer to the model
   FModel.Free;
-  inherited;
 end;
 
 procedure TFEWizardMain.BuildUI;
@@ -221,12 +225,15 @@ begin
   end;
 end;
 
-procedure TFEWizardMain.SetFormRoot(ARoot: TComponent; const AUnitFile: string);
+procedure TFEWizardMain.SetFormRoot(ADesigner: TIDesigner; ARoot: TComponent;
+  const AUnitFile: string);
 begin
+  FDesigner             := ADesigner;
   FFormRoot             := ARoot;
   FModel.TargetUnitFile := AUnitFile;
   if ARoot <> nil then
     FModel.TargetFormClassName := ARoot.ClassName;
+  TFEComponentGenerator.MeasureTarget(ARoot, FModel);
 
   { Create TFrame instances, parent them into the content area }
   FStepMode := TFEStepMode.Create(Self);
@@ -283,18 +290,17 @@ begin
   if (AStep < 1) or (AStep > STEP_COUNT) then Exit;
 
   case AStep of
+    1: FStepMode.LoadFromModel;
+    2: FStepQuery.LoadFromModel;
     3: begin
          FModel.RefreshSuggestions;
          FStepFields.Refresh;
        end;
     4: FStepLayout.LoadFromModel;
-    5: begin
-         FStepLayout.SaveToModel;
-         FStepValidation.LoadFromModel;
-       end;
+    5: FStepValidation.LoadFromModel;
     6: begin
-         FStepLayout.SaveToModel;
          RecomputeColumnLayout;
+         TFEReuseDetector.Detect(FFormRoot, FModel);
          FStepPreview.Refresh;
        end;
     7: FStepConfirm.Refresh;
@@ -341,19 +347,25 @@ begin
     Exit;
   end;
 
+  SaveCurrentStep;
+  GoToStep(FStep + 1);
+end;
+
+procedure TFEWizardMain.SaveCurrentStep;
+begin
   case FStep of
     1: FStepMode.SaveToModel;
-    2: FStepQuery.SaveToModel;
+    { Step 2 saves in Validate, which has to read the fields anyway. }
     3: FStepFields.SaveToModel;
     4: FStepLayout.SaveToModel;
     5: FStepValidation.SaveToModel;
+    7: FStepConfirm.SaveToModel;
   end;
-
-  GoToStep(FStep + 1);
 end;
 
 procedure TFEWizardMain.BtnBackClick(Sender: TObject);
 begin
+  SaveCurrentStep;
   GoToStep(FStep - 1);
 end;
 
@@ -377,34 +389,75 @@ end;
 
 procedure TFEWizardMain.RunGeneration;
 var
-  Gen:        TFEComponentGenerator;
-  ExportFile: string;
+  Gen:  TFEComponentGenerator;
+  Done: Boolean;
+  Msg:  string;
 begin
   FStepConfirm.SaveToModel;
-
   RecomputeColumnLayout;
 
-  Gen := TFEComponentGenerator.Create;
+  Done := False;
+  Gen := TFEComponentGenerator.Create(FDesigner);
   try
-    Gen.Execute(FModel);
+    try
+      Done := Gen.Execute(FModel);
+      Msg := Format('%d campo(s) gerado(s), %d já existente(s) mantido(s).',
+        [Gen.CreatedCount, Gen.ReusedCount]);
+    except
+      on E: Exception do
+        Msg := 'Erro ao gerar os componentes: ' + E.Message;
+    end;
+    if Gen.Messages.Count > 0 then
+      Msg := Msg + LineEnding + LineEnding + Gen.Messages.Text;
   finally
     Gen.Free;
   end;
 
-  if FModel.ExportJsonAfterGenerate then
+  if Done and FModel.ExportJsonAfterGenerate then
+    Msg := Msg + LineEnding + LineEnding + ExportJson;
+
+  if Done then
+    MessageDlg('FormExpert', Msg, mtInformation, [mbOK], 0)
+  else
+    MessageDlg('FormExpert', Msg, mtError, [mbOK], 0);
+  { Close even after an error: part of the components may exist already, and a
+    second click would work on outdated information. }
+  if Done then
+    ModalResult := mrOK
+  else
+    ModalResult := mrCancel;
+end;
+
+{ Returns the text to show to the user. }
+function TFEWizardMain.ExportJson: string;
+var
+  FileName: string;
+  Dlg: TSaveDialog;
+begin
+  FileName := ChangeFileExt(FModel.TargetUnitFile, '.formexpert.json');
+  if not FilenameIsAbsolute(FileName) then
   begin
-    ExportFile := ChangeFileExt(FModel.TargetUnitFile, '.formexpert.json');
+    { The unit was never saved, so there is no folder to put the file in. }
+    Dlg := TSaveDialog.Create(nil);
     try
-      TFEJsonSerializer.SaveToFile(FModel, ExportFile);
-      ShowMessage('Configuração exportada: ' + ExportFile);
-    except
-      on E: Exception do
-        ShowMessage('Erro ao exportar JSON: ' + E.Message);
+      Dlg.Title      := 'Exportar configuração do FormExpert';
+      Dlg.Filter     := 'Configuração do FormExpert|*.json';
+      Dlg.DefaultExt := '.json';
+      Dlg.FileName   := ExtractFileName(FileName);
+      Dlg.Options    := Dlg.Options + [ofOverwritePrompt];
+      if not Dlg.Execute then Exit('Exportação JSON cancelada.');
+      FileName := Dlg.FileName;
+    finally
+      Dlg.Free;
     end;
   end;
-
-  ShowMessage('FormExpert: componentes gerados com sucesso!');
-  ModalResult := mrOK;
+  try
+    TFEJsonSerializer.SaveToFile(FModel, FileName);
+    Result := 'Configuração exportada: ' + FileName;
+  except
+    on E: Exception do
+      Result := 'Erro ao exportar JSON: ' + E.Message;
+  end;
 end;
 
 class function TFEWizardMain.RunWizard: Boolean;
@@ -413,7 +466,7 @@ var
   CurDsgn:  TIDesigner;
   Root:     TComponent;
   UnitFile: string;
-  ActiveEd: TSourceEditorInterface;
+  ProjFile: TLazProjectFile;
 begin
   Result := False;
 
@@ -431,17 +484,20 @@ begin
   end;
 
   Root     := CurDsgn.LookupRoot;
-  UnitFile := '';
-  if SourceEditorManagerIntf <> nil then
+  if not (Root is TWinControl) then
   begin
-    ActiveEd := SourceEditorManagerIntf.ActiveEditor;
-    if ActiveEd <> nil then
-      UnitFile := ActiveEd.FileName;
+    ShowMessage('FormExpert: só é possível gerar campos em formulários e frames.');
+    Exit;
   end;
+  UnitFile := '';
+  { Not the active source editor: it may show another unit. }
+  ProjFile := LazarusIDE.GetProjectFileWithDesigner(CurDsgn);
+  if ProjFile <> nil then
+    UnitFile := ProjFile.Filename;
 
   W := TFEWizardMain.CreateNew(nil);
   try
-    W.SetFormRoot(Root, UnitFile);
+    W.SetFormRoot(CurDsgn, Root, UnitFile);
     Result := W.ShowModal = mrOK;
   finally
     W.Free;

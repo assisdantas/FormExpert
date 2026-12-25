@@ -12,6 +12,7 @@ type
   public
     { Use AField.DataType — avoids dependency on specific TField subclasses
       that may not exist in all FPC/SQLDB versions. }
+    class function DataTypeToKind(AType: TFieldType): TFEFieldKind;
     class function FieldToKind(AField: TField): TFEFieldKind;
     class function FieldDefToKind(AFieldDef: TFieldDef): TFEFieldKind;
     class function KindToComponentClass(Kind: TFEFieldKind;
@@ -22,6 +23,14 @@ type
     class procedure KindToAlternatives(Kind: TFEFieldKind;
       Mode: TFEComponentMode; AList: TStrings);
 
+    { Portuguese display name of the kind. }
+    class function KindCaption(Kind: TFEFieldKind): string;
+
+    { Returns AClassName if it is usable in Mode, otherwise its counterpart
+      in that mode (or the default suggestion when there is none). }
+    class function AdaptClassToMode(const AClassName: string;
+      Kind: TFEFieldKind; Mode: TFEComponentMode): string;
+
     class function ComponentUnitName(const AClassName: string): string;
     class function SuggestCaption(const AFieldName: string): string;
   end;
@@ -31,17 +40,20 @@ implementation
 uses
   SysUtils, StrUtils;
 
-class function TFEFieldMapper.FieldToKind(AField: TField): TFEFieldKind;
+class function TFEFieldMapper.DataTypeToKind(AType: TFieldType): TFEFieldKind;
 begin
-  case AField.DataType of
+  case AType of
     ftAutoInc:                           Result := fkAutoInc;
     ftBoolean:                           Result := fkBoolean;
-    ftMemo, ftWideMemo:                  Result := fkMemo;
-    ftBlob, ftGraphic:                   Result := fkBlob;
+    ftMemo, ftWideMemo, ftFmtMemo,
+    ftOraClob:                           Result := fkMemo;
+    ftBlob, ftGraphic, ftTypedBinary,
+    ftOraBlob:                           Result := fkBlob;
     ftDate:                              Result := fkDate;
     ftTime:                              Result := fkTime;
     ftDateTime, ftTimeStamp:             Result := fkDateTime;
-    ftString, ftFixedChar, ftWideString: Result := fkString;
+    ftString, ftFixedChar, ftWideString,
+    ftFixedWideChar, ftGuid:             Result := fkString;
     ftSmallint, ftInteger, ftWord,
     ftLargeint:                          Result := fkInteger;
     ftFloat, ftCurrency, ftBCD,
@@ -51,23 +63,56 @@ begin
   end;
 end;
 
+class function TFEFieldMapper.FieldToKind(AField: TField): TFEFieldKind;
+begin
+  Result := DataTypeToKind(AField.DataType);
+end;
+
 class function TFEFieldMapper.FieldDefToKind(AFieldDef: TFieldDef): TFEFieldKind;
 begin
-  case AFieldDef.DataType of
-    ftAutoInc:                           Result := fkAutoInc;
-    ftBoolean:                           Result := fkBoolean;
-    ftMemo, ftWideMemo:                  Result := fkMemo;
-    ftBlob, ftGraphic:                   Result := fkBlob;
-    ftDate:                              Result := fkDate;
-    ftTime:                              Result := fkTime;
-    ftDateTime, ftTimeStamp:             Result := fkDateTime;
-    ftString, ftFixedChar, ftWideString: Result := fkString;
-    ftSmallint, ftInteger, ftWord,
-    ftLargeint:                          Result := fkInteger;
-    ftFloat, ftCurrency, ftBCD,
-    ftFMTBcd:                            Result := fkFloat;
-  else
-    Result := fkUnknown;
+  Result := DataTypeToKind(AFieldDef.DataType);
+end;
+
+class function TFEFieldMapper.KindCaption(Kind: TFEFieldKind): string;
+const
+  Names: array[TFEFieldKind] of string = (
+    'Texto', 'Inteiro', 'Decimal', 'Lógico', 'Data', 'Hora', 'Data/hora',
+    'Memo', 'Blob', 'Autoincremento', 'Desconhecido');
+begin
+  Result := Names[Kind];
+end;
+
+class function TFEFieldMapper.AdaptClassToMode(const AClassName: string;
+  Kind: TFEFieldKind; Mode: TFEComponentMode): string;
+var
+  Alternatives: TStringList;
+  Other: string;
+begin
+  Result := AClassName;
+  Alternatives := TStringList.Create;
+  try
+    KindToAlternatives(Kind, Mode, Alternatives);
+    if Alternatives.IndexOf(AClassName) >= 0 then Exit;
+
+    { Not an alternative of this mode. If it belongs to the other mode, use its
+      counterpart (TDBMemo <-> TMemo); a third-party class is left untouched. }
+    if Mode = cmDataAware then
+      KindToAlternatives(Kind, cmStandard, Alternatives)
+    else
+      KindToAlternatives(Kind, cmDataAware, Alternatives);
+    if (AClassName <> '') and (Alternatives.IndexOf(AClassName) < 0) then Exit;
+
+    if Mode = cmDataAware then
+      Other := 'TDB' + Copy(AClassName, 2, MaxInt)
+    else
+      Other := 'T' + Copy(AClassName, 4, MaxInt);
+    KindToAlternatives(Kind, Mode, Alternatives);
+    if Alternatives.IndexOf(Other) >= 0 then
+      Result := Other
+    else
+      Result := KindToComponentClass(Kind, Mode);
+  finally
+    Alternatives.Free;
   end;
 end;
 
@@ -198,7 +243,9 @@ end;
 
 class function TFEFieldMapper.ComponentUnitName(const AClassName: string): string;
 begin
-  if Copy(AClassName, 1, 3) = 'TDB' then
+  if AClassName = 'TDBDateTimePicker' then
+    Result := 'DBDateTimePicker'
+  else if Copy(AClassName, 1, 3) = 'TDB' then
     Result := 'DBCtrls'
   else if (AClassName = 'TSpinEdit') or (AClassName = 'TFloatSpinEdit') then
     Result := 'Spin'

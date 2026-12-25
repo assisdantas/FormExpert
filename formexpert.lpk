@@ -39,6 +39,10 @@
         <UnitName Value="FE_SourceWriter"/>
       </Item>
       <Item>
+        <Filename Value="core\FE_ValidationBuilder.pas"/>
+        <UnitName Value="FE_ValidationBuilder"/>
+      </Item>
+      <Item>
         <Filename Value="model\FE_WizardModel.pas"/>
         <UnitName Value="FE_WizardModel"/>
       </Item>

@@ -15,7 +15,7 @@ object FEStepLayout: TFEStepLayout
       Top = 20
       Width = 200
       Height = 20
-      Caption = 'Organizar em colunas'
+      Caption = 'Somente colunas'
       Checked = True
       TabOrder = 0
     end
@@ -39,17 +39,17 @@ object FEStepLayout: TFEStepLayout
     object RadTabs: TRadioButton
       Left = 12
       Top = 74
-      Width = 380
+      Width = 500
       Height = 20
-      Caption = 'Organizar em abas (uma aba por dataset)'
+      Caption = 'Organizar em abas (campo "Aba" do passo 3; sem ele, uma por dataset)'
       TabOrder = 2
     end
     object RadGroups: TRadioButton
       Left = 12
       Top = 100
-      Width = 380
+      Width = 500
       Height = 20
-      Caption = 'Organizar em grupos (TGroupBox por grupo)'
+      Caption = 'Organizar em grupos (um TGroupBox por "Grupo" do passo 3)'
       TabOrder = 3
     end
   end
@@ -65,7 +65,7 @@ object FEStepLayout: TFEStepLayout
       Top = 22
       Width = 500
       Height = 20
-      Caption = 'Usar TScrollBox (recomendado quando há muitos campos)'
+      Caption = 'Usar TScrollBox quando os campos não couberem no formulário'
       TabOrder = 0
     end
     object ChkPageCtrl: TCheckBox

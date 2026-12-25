@@ -1,0 +1,433 @@
+unit fe_testcases;
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  Classes, SysUtils, Types, fpcunit, testregistry, DB, BufDataset, Controls, StdCtrls,
+  Forms, DBCtrls, CodeCache, CodeToolManager,
+  FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
+  FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder;
+
+type
+  TFormExpertTests = class(TTestCase)
+  private
+    FModel: TFEWizardModel;
+    procedure AddQuery(const AName: string; ACount: Integer);
+    procedure EditField(AQuery, AField: Integer; const AClass, ATab, AGroup: string);
+    procedure CheckNoOverlap(const APlan: TFELayoutPlan);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure SuggestCaption;
+    procedure ClassFollowsMode;
+    procedure RefreshSuggestionsKeepsOverrides;
+    procedure ReadFields;
+    procedure LayoutColumns;
+    procedure LayoutTallControlsDoNotOverlap;
+    procedure LayoutTabs;
+    procedure LayoutGroups;
+    procedure LayoutScrollBoxOnlyWhenNeeded;
+    procedure LayoutSkipsExisting;
+    procedure JsonRoundTrip;
+    procedure JsonOldLimits;
+    procedure JsonMissingValidationIsClean;
+    procedure JsonInvalid;
+    procedure ReuseStandardIgnoresSuffix;
+    procedure ReuseDataAwareChecksBinding;
+    procedure ValidationDataAware;
+    procedure ValidationStandard;
+    procedure ValidationNothing;
+    procedure AddMethodToSource;
+  end;
+
+implementation
+
+procedure TFormExpertTests.SetUp;
+begin
+  FModel := TFEWizardModel.Create;
+end;
+
+procedure TFormExpertTests.TearDown;
+begin
+  FModel.Free;
+end;
+
+procedure TFormExpertTests.AddQuery(const AName: string; ACount: Integer);
+var
+  Q: TFEQueryConfig;
+  I: Integer;
+begin
+  Q := Default(TFEQueryConfig);
+  Q.QueryComponentName := AName;
+  Q.TabCaption := AName;
+  SetLength(Q.Fields, ACount);
+  for I := 0 to ACount - 1 do
+  begin
+    Q.Fields[I].FieldName      := 'F' + IntToStr(I);
+    Q.Fields[I].LabelCaption   := 'Campo ' + IntToStr(I);
+    Q.Fields[I].FieldKind      := fkString;
+    Q.Fields[I].ComponentClass := 'TDBEdit';
+    Q.Fields[I].SuggestedClass := 'TDBEdit';
+    Q.Fields[I].Width          := FE_CTRL_W;
+    Q.Fields[I].Height         := FE_CTRL_H;
+  end;
+  FModel.AddQuery(Q);
+end;
+
+procedure TFormExpertTests.EditField(AQuery, AField: Integer; const AClass,
+  ATab, AGroup: string);
+var
+  Q: TFEQueryConfig;
+begin
+  Q := FModel.GetQuery(AQuery);
+  Q.Fields[AField].ComponentClass := AClass;
+  Q.Fields[AField].TabName        := ATab;
+  Q.Fields[AField].GroupName      := AGroup;
+  FModel.SetQuery(AQuery, Q);
+end;
+
+procedure TFormExpertTests.CheckNoOverlap(const APlan: TFELayoutPlan);
+var
+  P, G, I, J: Integer;
+  R: TRect;
+begin
+  for P := 0 to High(APlan.Pages) do
+    for G := 0 to High(APlan.Pages[P].Groups) do
+      with APlan.Pages[P].Groups[G] do
+        for I := 0 to High(Items) do
+        begin
+          AssertTrue('inside the width', Items[I].CtrlRect.Right <= FModel.TargetWidth);
+          AssertFalse('own label', IntersectRect(R, Items[I].LabelRect, Items[I].CtrlRect));
+          for J := I + 1 to High(Items) do
+          begin
+            AssertFalse('ctrl/ctrl', IntersectRect(R, Items[I].CtrlRect, Items[J].CtrlRect));
+            AssertFalse('ctrl/label', IntersectRect(R, Items[I].CtrlRect, Items[J].LabelRect));
+          end;
+        end;
+end;
+
+procedure TFormExpertTests.SuggestCaption;
+begin
+  AssertEquals('Valor Venda Bruto', TFEFieldMapper.SuggestCaption('VALOR_VENDA_BRUTO'));
+  AssertEquals('Data Nascimento', TFEFieldMapper.SuggestCaption('dataNascimento'));
+end;
+
+procedure TFormExpertTests.ClassFollowsMode;
+begin
+  AssertEquals('TMemo', TFEFieldMapper.AdaptClassToMode('TDBMemo', fkString, cmStandard));
+  AssertEquals('TDBMemo', TFEFieldMapper.AdaptClassToMode('TMemo', fkString, cmDataAware));
+  AssertEquals('no counterpart', 'TSpinEdit',
+    TFEFieldMapper.AdaptClassToMode('TDBText', fkInteger, cmStandard));
+  AssertEquals('third party', 'TJvEdit',
+    TFEFieldMapper.AdaptClassToMode('TJvEdit', fkString, cmStandard));
+end;
+
+procedure TFormExpertTests.RefreshSuggestionsKeepsOverrides;
+var
+  Q: TFEQueryConfig;
+begin
+  AddQuery('Q', 2);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBMemo';
+  Q.Fields[0].UserOverridden := True;
+  FModel.SetQuery(0, Q);
+  FModel.RefreshSuggestions;
+  AssertEquals('TDBMemo', FModel.GetQuery(0).Fields[0].ComponentClass);
+  FModel.Mode := cmStandard;
+  FModel.RefreshSuggestions;
+  AssertEquals('TMemo', FModel.GetQuery(0).Fields[0].ComponentClass);
+  AssertEquals('TEdit', FModel.GetQuery(0).Fields[1].ComponentClass);
+end;
+
+procedure TFormExpertTests.ReadFields;
+var
+  DS: TBufDataset;
+  M: TFEFieldMappings;
+begin
+  DS := TBufDataset.Create(nil);
+  try
+    DS.FieldDefs.Add('ID', ftAutoInc, 0, True);
+    DS.FieldDefs.Add('NOME', ftString, 60, True);
+    DS.FieldDefs.Add('PRECO', ftBCD, 4);
+    M := TFEQueryInspector.ReadFieldMappings(DS, cmDataAware);
+  finally
+    DS.Free;
+  end;
+  AssertEquals(3, Length(M));
+  AssertFalse('autoinc is never required', M[0].ValidationRule.Required);
+  AssertTrue(M[1].ValidationRule.Required);
+  AssertEquals(60, M[1].ValidationRule.MaxLength);
+  AssertEquals('scale is not a length', 0, M[2].ValidationRule.MaxLength);
+end;
+
+procedure TFormExpertTests.LayoutColumns;
+var
+  Plan: TFELayoutPlan;
+begin
+  AddQuery('A', 5);
+  AddQuery('B', 3);
+  FModel.ColumnCount := 6;   // columns narrower than the default width
+  Plan := TFELayoutEngine.BuildPlan(FModel);
+  AssertFalse(Plan.UseTabs);
+  AssertEquals(1, Length(Plan.Pages));
+  AssertEquals(8, Length(Plan.Pages[0].Groups[0].Items));
+  CheckNoOverlap(Plan);
+end;
+
+procedure TFormExpertTests.LayoutTallControlsDoNotOverlap;
+begin
+  AddQuery('A', 7);
+  EditField(0, 0, 'TDBMemo', '', '');
+  EditField(0, 3, 'TDBImage', '', '');
+  EditField(0, 4, 'TDBRadioGroup', '', '');
+  CheckNoOverlap(TFELayoutEngine.BuildPlan(FModel));
+end;
+
+procedure TFormExpertTests.LayoutTabs;
+var
+  Plan: TFELayoutPlan;
+begin
+  AddQuery('A', 4);
+  AddQuery('B', 2);
+  EditField(0, 3, 'TDBEdit', 'Extra', '');
+  FModel.LayoutMode := lmTabs;
+  Plan := TFELayoutEngine.BuildPlan(FModel);
+  AssertTrue(Plan.UseTabs);
+  AssertEquals(3, Length(Plan.Pages));
+  AssertEquals('Extra', Plan.Pages[1].Caption);
+  AssertEquals('every tab starts at the top', FE_MARGIN,
+    Plan.Pages[2].Groups[0].Items[0].LabelRect.Top);
+end;
+
+procedure TFormExpertTests.LayoutGroups;
+var
+  Plan: TFELayoutPlan;
+begin
+  AddQuery('A', 4);
+  EditField(0, 1, 'TDBEdit', '', 'Endereço');
+  EditField(0, 3, 'TDBEdit', '', 'Endereço');
+  FModel.LayoutMode := lmGroups;
+  Plan := TFELayoutEngine.BuildPlan(FModel);
+  AssertEquals(2, Length(Plan.Pages[0].Groups));
+  AssertEquals('Endereço', Plan.Pages[0].Groups[1].Caption);
+  AssertEquals(2, Length(Plan.Pages[0].Groups[1].Items));
+  AssertTrue(Plan.Pages[0].Groups[1].Bounds.Top >= Plan.Pages[0].Groups[0].Bounds.Bottom);
+  CheckNoOverlap(Plan);
+end;
+
+procedure TFormExpertTests.LayoutScrollBoxOnlyWhenNeeded;
+begin
+  AddQuery('A', 4);
+  AssertFalse(TFELayoutEngine.BuildPlan(FModel).Pages[0].UseScrollBox);
+  FModel.ClearQueries;
+  AddQuery('A', 40);
+  AssertTrue(TFELayoutEngine.BuildPlan(FModel).Pages[0].UseScrollBox);
+  FModel.UseScrollBox := False;
+  AssertFalse(TFELayoutEngine.BuildPlan(FModel).Pages[0].UseScrollBox);
+end;
+
+procedure TFormExpertTests.LayoutSkipsExisting;
+var
+  Q: TFEQueryConfig;
+begin
+  AddQuery('A', 1);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ExistingComponentName := 'DBEditF0';
+  FModel.SetQuery(0, Q);
+  AssertEquals(0, Length(TFELayoutEngine.BuildPlan(FModel).Pages));
+end;
+
+procedure TFormExpertTests.JsonRoundTrip;
+var
+  Q: TFEQueryConfig;
+  Other: TFEWizardModel;
+begin
+  AddQuery('A', 2);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].LabelCaption := 'Endereço "ção" €';
+  Q.Fields[0].ValidationRule.HasMin := True;    // 0 is a real limit
+  Q.Fields[0].ValidationRule.HasMax := True;
+  Q.Fields[0].ValidationRule.MaxValue := 10.5;
+  FModel.SetQuery(0, Q);
+  FModel.LayoutMode := lmGroups;
+  FModel.GenerateValidation := False;
+  Other := TFEWizardModel.Create;
+  try
+    TFEJsonSerializer.JsonToModel(TFEJsonSerializer.ModelToJson(FModel), Other);
+    AssertTrue(Other.LayoutMode = lmGroups);
+    AssertFalse(Other.GenerateValidation);
+    AssertTrue(Other.Imported);
+    AssertEquals('Endereço "ção" €', Other.GetQuery(0).Fields[0].LabelCaption);
+    AssertTrue(Other.GetQuery(0).Fields[0].ValidationRule.HasMin);
+    AssertEquals(10.5, Double(Other.GetQuery(0).Fields[0].ValidationRule.MaxValue), 1e-9);
+    AssertFalse(Other.GetQuery(0).Fields[1].ValidationRule.HasMin);
+  finally
+    Other.Free;
+  end;
+end;
+
+procedure TFormExpertTests.JsonOldLimits;
+begin
+  TFEJsonSerializer.JsonToModel('{"columnCount":99,"queries":[{"fields":[' +
+    '{"fieldName":"X","validation":{"minValue":0,"maxValue":0}}]}]}', FModel);
+  AssertFalse(FModel.GetQuery(0).Fields[0].ValidationRule.HasMax);
+  AssertEquals(FE_MAX_COLUMNS, FModel.ColumnCount);
+end;
+
+procedure TFormExpertTests.JsonMissingValidationIsClean;
+begin
+  TFEJsonSerializer.JsonToModel('{"queries":[{"fields":[' +
+    '{"fieldName":"X","validation":{"required":true,"maxLength":5}},' +
+    '{"fieldName":"Y"}]}]}', FModel);
+  AssertFalse(FModel.GetQuery(0).Fields[1].ValidationRule.Required);
+  AssertEquals(0, FModel.GetQuery(0).Fields[1].ValidationRule.MaxLength);
+end;
+
+procedure TFormExpertTests.JsonInvalid;
+
+  procedure Check(const S: string);
+  begin
+    try
+      TFEJsonSerializer.JsonToModel(S, FModel);
+    except
+      on E: EFEJsonError do Exit;
+    end;
+    Fail('accepted: ' + S);
+  end;
+
+begin
+  Check('');
+  Check('{ nope');
+  Check('[1,2]');
+  Check('{"a":1}');
+end;
+
+procedure TFormExpertTests.ReuseStandardIgnoresSuffix;
+var
+  Root: TComponent;
+  E: TEdit;
+  F: TField;
+  Q: TFEQueryConfig;
+begin
+  Root := TComponent.Create(nil);
+  try
+    FModel.Mode := cmStandard;
+    AddQuery('A', 1);
+    Q := FModel.GetQuery(0);
+    Q.Fields[0].FieldName := 'ID';
+    Q.Fields[0].ComponentClass := 'TEdit';
+    FModel.SetQuery(0, Q);
+
+    F := TLongintField.Create(Root);
+    F.Name := 'AID';
+    E := TEdit.Create(Root);
+    E.Name := 'EditCLIENTE_ID';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+
+    E := TEdit.Create(Root);
+    E.Name := 'EditID';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('EditID', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TFormExpertTests.ReuseDataAwareChecksBinding;
+var
+  Root: TComponent;
+  E: TDBEdit;
+  DS: TBufDataset;
+  Src: TDataSource;
+begin
+  Root := TComponent.Create(nil);
+  try
+    AddQuery('A', 1);
+    AddQuery('B', 1);
+    DS := TBufDataset.Create(Root);
+    DS.Name := 'B';
+    Src := TDataSource.Create(Root);
+    Src.DataSet := DS;
+    E := TDBEdit.Create(Root);
+    E.Name := 'QualquerNome';
+    E.DataSource := Src;
+    E.DataField := 'F0';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+    AssertEquals('QualquerNome', FModel.GetQuery(1).Fields[0].ExistingComponentName);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TFormExpertTests.ValidationDataAware;
+var
+  Q: TFEQueryConfig;
+  S: string;
+begin
+  AddQuery('SQLQuery1', 2);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].LabelCaption := 'Nome d''água';
+  Q.Fields[0].ValidationRule.Required := True;
+  Q.Fields[1].FieldKind := fkFloat;
+  Q.Fields[1].ValidationRule.HasMin := True;
+  Q.Fields[1].ValidationRule.MinValue := 1.5;
+  S := TFEValidationBuilder.BuildMethod('TForm1', Q, cmDataAware);
+  AssertTrue(Pos('function TForm1.ValidarSQLQuery1: Boolean;', S) = 1);
+  AssertTrue('quotes', Pos('d''''água', S) > 0);
+  AssertTrue('literal', Pos('.AsFloat < 1.5)', S) > 0);
+end;
+
+procedure TFormExpertTests.ValidationStandard;
+var
+  Q: TFEQueryConfig;
+  S: string;
+begin
+  AddQuery('Q', 1);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TEdit';
+  Q.Fields[0].GeneratedName := 'EditF0';
+  Q.Fields[0].FieldKind := fkInteger;
+  Q.Fields[0].ValidationRule.HasMax := True;
+  Q.Fields[0].ValidationRule.MaxValue := 9;
+  S := TFEValidationBuilder.BuildMethod('TForm1', Q, cmStandard);
+  AssertTrue(Pos('Valor: Double;', S) > 0);
+  AssertTrue(Pos('(Valor > 9)', S) > 0);
+end;
+
+procedure TFormExpertTests.ValidationNothing;
+begin
+  AddQuery('Q', 3);
+  AssertEquals('', TFEValidationBuilder.BuildMethod('TForm1', FModel.GetQuery(0), cmDataAware));
+end;
+
+procedure TFormExpertTests.AddMethodToSource;
+var
+  Buf: TCodeBuffer;
+  Error: string;
+const
+  Body = 'function TForm1.Validar: Boolean;'#10'begin'#10'  Result := True;'#10'end;';
+begin
+  Buf := CodeToolBoss.CreateFile('fe_dummy.pas');
+  Buf.Source := 'unit fe_dummy;'#10'{$mode objfpc}{$H+}'#10'interface'#10 +
+    'uses'#10'  System;'#10'type'#10'  TForm1 = class(TObject)'#10 +
+    '  private'#10'  public'#10'  end;'#10'implementation'#10'uses Math;'#10'end.'#10;
+  AssertTrue(TFESourceWriter.AddMethod(Buf, 'TForm1', 'Validar',
+    'function Validar: Boolean;', Body, Error) = amAdded);
+  TFESourceWriter.EnsureUnitInUses(Buf, 'Dialogs');
+  AssertTrue('uses', Pos('System, Dialogs', Buf.Source) > 0);
+  AssertTrue('after the uses clause',
+    Pos('function TForm1.Validar', Buf.Source) > Pos('uses Math;', Buf.Source));
+  AssertTrue('declared', Pos('function Validar: Boolean;', Buf.Source) > 0);
+  AssertTrue('second time', TFESourceWriter.AddMethod(Buf, 'TForm1', 'Validar',
+    'function Validar: Boolean;', Body, Error) = amAlreadyExists);
+end;
+
+initialization
+  RegisterTest(TFormExpertTests);
+
+end.

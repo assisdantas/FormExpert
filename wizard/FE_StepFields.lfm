@@ -112,5 +112,25 @@ object FEStepFields: TFEStepFields
       Anchors = [akLeft, akTop, akRight]
       TabOrder = 4
     end
+    object LblTabInfo: TLabel
+      Left = 370
+      Top = 116
+      Width = 200
+      Height = 18
+      Anchors = [akTop, akRight]
+      Caption = 'usada no layout em abas'
+      Font.Color = clGrayText
+      ParentFont = False
+    end
+    object LblGroupInfo: TLabel
+      Left = 370
+      Top = 144
+      Width = 200
+      Height = 18
+      Anchors = [akTop, akRight]
+      Caption = 'usado no layout em grupos'
+      Font.Color = clGrayText
+      ParentFont = False
+    end
   end
 end

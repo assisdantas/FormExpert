@@ -23,8 +23,7 @@ type
   private
     FModel: TFEWizardModel;
 
-    procedure RadColumnsChange(Sender: TObject);
-    procedure UpdateEnabledState;
+    procedure LayoutChange(Sender: TObject);
   public
     { Call once after Create to bind the model. }
     procedure Init(AModel: TFEWizardModel);
@@ -40,20 +39,15 @@ implementation
 procedure TFEStepLayout.Init(AModel: TFEWizardModel);
 begin
   FModel := AModel;
-  RadColumns.OnChange := @RadColumnsChange;
-  RadTabs.OnChange    := @RadColumnsChange;
-  RadGroups.OnChange  := @RadColumnsChange;
+  RadTabs.OnChange := @LayoutChange;
   LoadFromModel;
 end;
 
-procedure TFEStepLayout.RadColumnsChange(Sender: TObject);
+procedure TFEStepLayout.LayoutChange(Sender: TObject);
 begin
-  UpdateEnabledState;
-end;
-
-procedure TFEStepLayout.UpdateEnabledState;
-begin
-  SpinColumns.Enabled := RadColumns.Checked;
+  { The tabs layout always has a page control. The column count applies to
+    every layout: it is the number of columns inside each tab or group. }
+  ChkPageCtrl.Enabled := not RadTabs.Checked;
 end;
 
 procedure TFEStepLayout.LoadFromModel;
@@ -64,7 +58,7 @@ begin
   SpinColumns.Value    := FModel.ColumnCount;
   ChkScrollBox.Checked := FModel.UseScrollBox;
   ChkPageCtrl.Checked  := FModel.UsePageControl;
-  UpdateEnabledState;
+  LayoutChange(nil);
 end;
 
 procedure TFEStepLayout.SaveToModel;

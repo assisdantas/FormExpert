@@ -26,6 +26,8 @@ type
     EdtTab:       TEdit;
     LblGroup:     TLabel;
     EdtGroup:     TEdit;
+    LblTabInfo:   TLabel;
+    LblGroupInfo: TLabel;
   private
     FModel:      TFEWizardModel;
     FCurrentRow: Integer;
@@ -69,19 +71,18 @@ begin
   InitGrid;
   GridFields.OnSelectCell   := @GridSelectCell;
   CmbComponent.OnChange     := @DetailChanged;
-  EdtLabel.OnChange         := @DetailChanged;
 end;
 
 procedure TFEStepFields.InitGrid;
 begin
-  GridFields.ColWidths[COL_FIELD] := 110;
-  GridFields.ColWidths[COL_TYPE]  := 90;
-  GridFields.ColWidths[COL_SUGE]  := 120;
-  GridFields.ColWidths[COL_COMP]  := 120;
+  GridFields.ColWidths[COL_FIELD] := 200;
+  GridFields.ColWidths[COL_TYPE]  := 110;
+  GridFields.ColWidths[COL_SUGE]  := 150;
+  GridFields.ColWidths[COL_COMP]  := 150;
   GridFields.Cells[COL_FIELD, 0] := 'Campo';
   GridFields.Cells[COL_TYPE,  0] := 'Tipo';
   GridFields.Cells[COL_SUGE,  0] := 'Sugestão';
-  GridFields.Cells[COL_COMP,  0] := 'Componente';
+  GridFields.Cells[COL_COMP,  0] := 'Componente a usar';
 end;
 
 procedure TFEStepFields.Init(AModel: TFEWizardModel);
@@ -101,8 +102,13 @@ begin
     QConf := FModel.GetQuery(QI);
     for FI := 0 to High(QConf.Fields) do
     begin
-      GridFields.Cells[COL_FIELD, Row] := QConf.Fields[FI].FieldName;
-      GridFields.Cells[COL_TYPE,  Row] := IntToStr(Ord(QConf.Fields[FI].FieldKind));
+      if FModel.QueryCount > 1 then
+        GridFields.Cells[COL_FIELD, Row] :=
+          QConf.QueryComponentName + '.' + QConf.Fields[FI].FieldName
+      else
+        GridFields.Cells[COL_FIELD, Row] := QConf.Fields[FI].FieldName;
+      GridFields.Cells[COL_TYPE,  Row] := 
+        TFEFieldMapper.KindCaption(QConf.Fields[FI].FieldKind);
       GridFields.Cells[COL_SUGE,  Row] := QConf.Fields[FI].SuggestedClass;
       GridFields.Cells[COL_COMP,  Row] := QConf.Fields[FI].ComponentClass;
       Inc(Row);
@@ -112,8 +118,12 @@ end;
 
 procedure TFEStepFields.Refresh;
 begin
-  FCurrentRow := -1;
+  FCurrentRow := -1;   // the grid may select cells while it is filled
   FillGrid;
+  { Row 1 is selected from the start, so OnSelectCell does not fire for it. }
+  GridFields.Row := 1;
+  FCurrentRow := 1;
+  LoadRowDetails(1);
 end;
 
 procedure TFEStepFields.GridSelectCell(Sender: TObject; ACol, ARow: Integer;
@@ -180,10 +190,10 @@ begin
   QConf := FModel.GetQuery(QI);
   FM    := QConf.Fields[FI];
 
-  if CmbComponent.Text <> FM.SuggestedClass then
-    FM.UserOverridden := True;
-
-  FM.ComponentClass := CmbComponent.Text;
+  FM.ComponentClass := Trim(CmbComponent.Text);
+  if FM.ComponentClass = '' then
+    FM.ComponentClass := FM.SuggestedClass;
+  FM.UserOverridden := FM.ComponentClass <> FM.SuggestedClass;
   FM.LabelCaption   := EdtLabel.Text;
   FM.Hint           := EdtHint.Text;
   FM.TabName        := EdtTab.Text;

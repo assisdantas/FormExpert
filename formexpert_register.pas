@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes,
-  MenuIntf, IDECommands, LazIDEIntf,
+  MenuIntf, IDECommands,
   FE_WizardMain;
 
 procedure OnFormExpertClick(Sender: TObject);
@@ -24,9 +24,7 @@ var
   Cmd:    TIDECommand;
   CmdCat: TIDECommandCategory;
 begin
-  CmdCat := IDECommandList.FindCategoryByName('ToolsMenu');
-  if CmdCat = nil then
-    CmdCat := IDECommandList.CreateCategory(nil, 'ToolsMenu', 'Tools Menu', nil);
+  CmdCat := IDECommandList.FindCategoryByName(CommandCategoryToolMenuName);
 
   Cmd := RegisterIDECommand(
     CmdCat,
