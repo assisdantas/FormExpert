@@ -9,7 +9,9 @@ unit FE_ComponentGenerator;
     - call GlobalDesignHook.PersistentAdded, which makes the IDE declare the
       variable in the form class and complete the uses clause;
     - call AddUndoAction for every top-level component;
-    - call Designer.Modified, or the form is not saved. }
+    - call Designer.Modified, or the form is not saved.
+  This happens after the last component was created. Until then an error undoes
+  everything, and neither the form nor its source has changed. }
 
 interface
 
@@ -17,6 +19,13 @@ uses
   Classes, Controls, Forms, CodeCache, FE_Types, FE_WizardModel, FE_LayoutEngine;
 
 type
+  { The binding of a reused control before it was changed. }
+  TFEOldBinding = record
+    Control:    TComponent;
+    DataSource: TObject;
+    DataField:  string;
+  end;
+
   TFEComponentGenerator = class
   private
     FModel:    TFEWizardModel;
@@ -24,6 +33,7 @@ type
     FRoot:     TWinControl;
     FAdded:    TFPList;      // every created component, in creation order
     FTopLevel: TFPList;      // created directly on the root; one undo step each
+    FRebound:  array of TFEOldBinding;
     FMessages: TStringList;
     FCreated:  Integer;
     FReused:   Integer;
@@ -34,9 +44,15 @@ type
     procedure Rename(AComp: TComponent; const ABaseName: string);
     procedure PrepareDataSources;
     procedure RebindReused;
+    procedure Rollback;
+    procedure RegisterCreated;
+    procedure AddUndoSteps;
+    procedure SaveControlOwners;
+    { Runs AStep; an error is reported and does not stop the generation. }
+    procedure TryStep(AStep: TThreadMethod; const AWhat: string);
     procedure GeneratePlan(const APlan: TFELayoutPlan);
     procedure GeneratePage(const APage: TFELayoutPage; AParent: TWinControl;
-      ATop, AWidth, AHeight: Integer);
+      ALeft, ATop, AWidth, AHeight: Integer);
     procedure CreateField(const AItem: TFELayoutItem; AParent: TWinControl;
       ADX, ADY: Integer);
     procedure SetupControl(ACtrl: TComponent; const AQConf: TFEQueryConfig;
@@ -53,8 +69,13 @@ type
 
     { Stores in AModel the free area of ARoot. }
     class procedure MeasureTarget(ARoot: TComponent; AModel: TFEWizardModel);
+    { Fills AModel.ControlOwners from the project. }
+    class procedure LoadControlOwners(ADesigner: TIDesigner;
+      AModel: TFEWizardModel);
+    { Why the fields of AModel cannot be generated on ARoot, or ''. }
+    class function FindProblem(ARoot: TComponent; AModel: TFEWizardModel): string;
 
-    { Returns False if nothing could be done; see Messages. }
+    { Returns False if nothing was done; see Messages. }
     function Execute(AModel: TFEWizardModel): Boolean;
 
     property Messages: TStringList read FMessages;   // warnings for the user
@@ -65,7 +86,7 @@ type
 implementation
 
 uses
-  SysUtils, Math, LCLType, StdCtrls, ExtCtrls, ComCtrls,
+  SysUtils, Types, Math, LCLType, StdCtrls, ExtCtrls, ComCtrls,
   DBCtrls, Spin, DateTimePicker, DBDateTimePicker, DB,
   TypInfo, CodeToolManager,
   FormEditingIntf, LazIDEIntf, PropEdits, ComponentEditors, ComponentReg,
@@ -81,7 +102,11 @@ const
     TDBComboBox, TDBListBox, TDBText, TDBImage, TDBDateTimePicker,
     TDBRadioGroup, TDBLookupComboBox, TDataSource);
 
+  { An area smaller than this is only used if the whole form is that small. }
+  MIN_CONTENT_W = 240;
   MIN_CONTENT_H = 160;
+
+  CUSTOM_DATA_KEY = 'FormExpert';
 
 function ResolveComponentClass(const AClassName: string): TComponentClass;
 var
@@ -130,21 +155,117 @@ end;
 class procedure TFEComponentGenerator.MeasureTarget(ARoot: TComponent;
   AModel: TFEWizardModel);
 var
-  I, PPI, Bottom: Integer;
+  I, N, PPI, Below: Integer;
   Win: TWinControl;
+  C: TControl;
+  Region, Area, R: TRect;
+  Obstacles: array of TRect;
+  Covered, AtBottom: Boolean;
 begin
   if not (ARoot is TWinControl) then Exit;
-  Win    := TWinControl(ARoot);
-  PPI    := RootPPI(ARoot);
-  Bottom := 0;
+  Win      := TWinControl(ARoot);
+  PPI      := RootPPI(ARoot);
+  Region   := Rect(0, 0, MulDiv(Win.ClientWidth, 96, PPI),
+    MulDiv(Win.ClientHeight, 96, PPI));
+  Covered  := False;
+  AtBottom := False;
+  Below    := 0;
+  N        := 0;
+  Obstacles := nil;
+  SetLength(Obstacles, Win.ControlCount);
   for I := 0 to Win.ControlCount - 1 do
-    if (Win.Controls[I].Owner = ARoot) and
-       (Win.Controls[I].Align in [alNone, alTop]) then
-      Bottom := Max(Bottom, Win.Controls[I].Top + Win.Controls[I].Height);
-  AModel.TargetTop    := MulDiv(Bottom, 96, PPI);
-  AModel.TargetWidth  := Max(MulDiv(Win.ClientWidth, 96, PPI), 120);
-  AModel.TargetHeight := Max(MulDiv(Win.ClientHeight, 96, PPI) - AModel.TargetTop,
-    MIN_CONTENT_H);
+  begin
+    C := Win.Controls[I];
+    if C.Owner <> ARoot then Continue;
+    R := Rect(MulDiv(C.Left, 96, PPI), MulDiv(C.Top, 96, PPI),
+      MulDiv(C.Left + C.Width, 96, PPI), MulDiv(C.Top + C.Height, 96, PPI));
+    case C.Align of
+      alClient: Covered := True;
+      alTop:    Region.Top   := Max(Region.Top, R.Bottom);
+      alLeft:   Region.Left  := Max(Region.Left, R.Right);
+      alRight:  Region.Right := Min(Region.Right, R.Left);
+      alBottom:
+        begin
+          Region.Bottom := Min(Region.Bottom, R.Top);
+          AtBottom := True;
+        end;
+    else
+      { The generated fields bring a margin on the left and at the top. }
+      Obstacles[N] := Rect(R.Left - FE_MARGIN, R.Top - FE_MARGIN, R.Right, R.Bottom);
+      Inc(N);
+      Below := Max(Below, R.Bottom);
+    end;
+  end;
+  SetLength(Obstacles, N);
+
+  AModel.HasRoom := not Covered and TFELayoutEngine.FindFreeRect(Region,
+    Obstacles, Max(Min(MIN_CONTENT_W, Region.Right - Region.Left), 1),
+    Max(Min(MIN_CONTENT_H, Region.Bottom - Region.Top), 1), Area);
+  if not AModel.HasRoom and not Covered and not AtBottom and
+     (Region.Right > Region.Left) then
+  begin
+    { Below everything else: outside the visible part, but on top of nothing. }
+    AModel.HasRoom := True;
+    Below := Max(Below, Region.Top);
+    Area  := Rect(Region.Left, Below, Region.Right, Below + MIN_CONTENT_H);
+  end;
+  AModel.TargetLeft   := Area.Left;
+  AModel.TargetTop    := Area.Top;
+  AModel.TargetWidth  := Area.Right - Area.Left;
+  AModel.TargetHeight := Area.Bottom - Area.Top;
+end;
+
+class function TFEComponentGenerator.FindProblem(ARoot: TComponent;
+  AModel: TFEWizardModel): string;
+var
+  QI, FI: Integer;
+  FM: TFEFieldMapping;
+  CC: TComponentClass;
+  Bad: string;
+  AnyNew: Boolean;
+begin
+  Result := '';
+  MeasureTarget(ARoot, AModel);
+  TFEReuseDetector.Detect(ARoot, AModel);
+
+  Bad    := '';
+  AnyNew := False;
+  for QI := 0 to AModel.QueryCount - 1 do
+    for FI := 0 to High(AModel.GetQuery(QI).Fields) do
+    begin
+      FM := AModel.GetQuery(QI).Fields[FI];
+      if FM.ExistingComponentName <> '' then Continue;
+      AnyNew := True;
+      CC := ResolveComponentClass(FM.ComponentClass);
+      if (CC = nil) or not CC.InheritsFrom(TControl) then
+        Bad := Bad + LineEnding + Format('  %s: %s',
+          [FM.FieldName, FM.ComponentClass]);
+    end;
+  if Bad <> '' then
+    Result := 'Estes campos usam um componente que não está instalado na IDE ' +
+      'ou não é visual:' + Bad
+  else if AnyNew and not AModel.HasRoom then
+    Result := 'Não há área livre no formulário para os campos novos. Aumente a ' +
+      'altura dele ou mova o que ocupa o espaço, como um painel com Align = alClient.';
+end;
+
+{ The project file of the form, or nil. }
+function FormProjectFile(ADesigner: TIDesigner): TLazProjectFile;
+begin
+  Result := nil;
+  if LazarusIDE <> nil then
+    Result := LazarusIDE.GetProjectFileWithDesigner(ADesigner);
+end;
+
+class procedure TFEComponentGenerator.LoadControlOwners(ADesigner: TIDesigner;
+  AModel: TFEWizardModel);
+var
+  ProjFile: TLazProjectFile;
+begin
+  AModel.ControlOwners.Clear;
+  ProjFile := FormProjectFile(ADesigner);
+  if ProjFile <> nil then
+    AModel.ControlOwners.CommaText := ProjFile.CustomData[CUSTOM_DATA_KEY];
 end;
 
 function TFEComponentGenerator.Scale(AValue: Integer): Integer;
@@ -157,21 +278,14 @@ function TFEComponentGenerator.MakeComponent(AParent: TComponent;
 var
   CC: TComponentClass;
 begin
-  Result := nil;
   CC := ResolveComponentClass(AClassName);
   if CC = nil then
-  begin
-    FMessages.Add(Format('A classe %s não está instalada na IDE.', [AClassName]));
-    Exit;
-  end;
+    raise Exception.CreateFmt('A classe %s não está instalada na IDE.', [AClassName]);
   Result := FormEditingHook.CreateComponent(AParent, CC,
     TFEFieldMapper.ComponentUnitName(CC.ClassName),
     Scale(X), Scale(Y), Scale(W), Scale(H), False);
   if Result = nil then
-  begin
-    FMessages.Add(Format('A IDE não conseguiu criar um %s.', [AClassName]));
-    Exit;
-  end;
+    raise Exception.CreateFmt('A IDE não conseguiu criar um %s.', [AClassName]);
   FAdded.Add(Result);
   if AParent = FRoot then FTopLevel.Add(Result);
 end;
@@ -197,13 +311,13 @@ end;
 
 function TFEComponentGenerator.Execute(AModel: TFEWizardModel): Boolean;
 var
-  I: Integer;
-  CompDesigner: TComponentEditorDesigner;
+  Problem: string;
 begin
   Result   := False;
   FModel   := AModel;
   FCreated := 0;
   FReused  := 0;
+  FRebound := nil;
   FAdded.Clear;
   FTopLevel.Clear;
   FMessages.Clear;
@@ -215,39 +329,129 @@ begin
   end;
   FRoot := TWinControl(FDesigner.LookupRoot);
 
-  MeasureTarget(FRoot, FModel);
-  TFEReuseDetector.Detect(FRoot, FModel);
+  Problem := FindProblem(FRoot, FModel);
+  if Problem <> '' then
+  begin
+    FMessages.Add(Problem);
+    Exit;
+  end;
 
   try
     if FModel.Mode = cmDataAware then
       PrepareDataSources;
     RebindReused;
     GeneratePlan(TFELayoutEngine.BuildPlan(FModel));
-  finally
-    { Even after an exception: what already is on the form must be known to the
-      IDE. }
-    for I := 0 to FAdded.Count - 1 do
-      GlobalDesignHook.PersistentAdded(TComponent(FAdded[I]), False);
-    FDesigner.Modified;
+  except
+    on E: Exception do
+    begin
+      Rollback;
+      FMessages.Insert(0, 'Nada foi gerado, e o formulário continua como estava.' +
+        LineEnding + 'Motivo: ' + E.Message);
+      Exit;
+    end;
   end;
 
-  if FModel.Mode = cmDataAware then AddDataModulesToUses;
-  if FModel.GenerateEventStubs then CreateEventStubs;
-
+  { From here on the form is complete. A failure below only costs that step. }
+  RegisterCreated;
+  if FModel.Mode = cmDataAware then
+    TryStep(@AddDataModulesToUses, 'incluir a unit do DataModule no uses')
+  else
+    TryStep(@SaveControlOwners, 'registrar a origem dos controles no projeto');
+  if FModel.GenerateEventStubs then
+    TryStep(@CreateEventStubs, 'criar os eventos');
   { The undo steps store a snapshot, so they come after all properties. }
-  if FDesigner is TComponentEditorDesigner then
-  begin
-    CompDesigner := TComponentEditorDesigner(FDesigner);
-    for I := 0 to FTopLevel.Count - 1 do
-      CompDesigner.AddUndoAction(TComponent(FTopLevel[I]), uopAdd, I = 0,
-        'Name', '', TComponent(FTopLevel[I]).Name);
-  end;
-
-  if FModel.GenerateValidation then CreateValidation;
+  TryStep(@AddUndoSteps, 'registrar a geração no Desfazer');
+  if FModel.GenerateValidation then
+    TryStep(@CreateValidation, 'gerar a validação');
 
   FDesigner.Modified;
   GlobalDesignHook.RefreshPropertyValues;
   Result := (FCreated > 0) or (FReused > 0);
+end;
+
+procedure TFEComponentGenerator.TryStep(AStep: TThreadMethod; const AWhat: string);
+begin
+  try
+    AStep();
+  except
+    on E: Exception do
+      FMessages.Add(Format('Não foi possível %s: %s', [AWhat, E.Message]));
+  end;
+end;
+
+{ Only valid before RegisterCreated. }
+procedure TFEComponentGenerator.Rollback;
+var
+  I: Integer;
+begin
+  { Backwards: children before their parents. }
+  for I := FAdded.Count - 1 downto 0 do
+    TComponent(FAdded[I]).Free;
+  FAdded.Clear;
+  FTopLevel.Clear;
+  for I := High(FRebound) downto 0 do
+    with FRebound[I] do
+    begin
+      SetObjectProp(Control, 'DataSource', DataSource);
+      SetStrProp(Control, 'DataField', DataField);
+    end;
+  FRebound := nil;
+  FCreated := 0;
+  FReused  := 0;
+end;
+
+procedure TFEComponentGenerator.RegisterCreated;
+var
+  I: Integer;
+begin
+  for I := 0 to FAdded.Count - 1 do
+    try
+      GlobalDesignHook.PersistentAdded(TComponent(FAdded[I]), False);
+    except
+      on E: Exception do
+        FMessages.Add(Format('A IDE não registrou %s: %s',
+          [TComponent(FAdded[I]).Name, E.Message]));
+    end;
+  FDesigner.Modified;
+end;
+
+procedure TFEComponentGenerator.AddUndoSteps;
+var
+  I: Integer;
+  CompDesigner: TComponentEditorDesigner;
+begin
+  if not (FDesigner is TComponentEditorDesigner) then Exit;
+  CompDesigner := TComponentEditorDesigner(FDesigner);
+  for I := 0 to FTopLevel.Count - 1 do
+    CompDesigner.AddUndoAction(TComponent(FTopLevel[I]), uopAdd, I = 0,
+      'Name', '', TComponent(FTopLevel[I]).Name);
+end;
+
+procedure TFEComponentGenerator.SaveControlOwners;
+var
+  QI, FI, I: Integer;
+  QConf: TFEQueryConfig;
+  Owners: TStringList;
+  ProjFile: TLazProjectFile;
+begin
+  Owners := FModel.ControlOwners;
+  for QI := 0 to FModel.QueryCount - 1 do
+  begin
+    QConf := FModel.GetQuery(QI);
+    for FI := 0 to High(QConf.Fields) do
+      if QConf.Fields[FI].GeneratedName <> '' then
+        Owners.Values[QConf.Fields[FI].GeneratedName] := TFEReuseDetector.OwnerId(
+          QConf.QueryComponentName, QConf.Fields[FI].FieldName);
+  end;
+  for I := Owners.Count - 1 downto 0 do
+    if FRoot.FindComponent(Owners.Names[I]) = nil then
+      Owners.Delete(I);
+
+  ProjFile := FormProjectFile(FDesigner);
+  if (ProjFile = nil) or
+     (ProjFile.CustomData[CUSTOM_DATA_KEY] = Owners.CommaText) then Exit;
+  ProjFile.CustomData[CUSTOM_DATA_KEY] := Owners.CommaText;
+  LazarusIDE.ActiveProject.Modified := True;
 end;
 
 { Points every query to the TDataSource of its dataset, creating it if the form
@@ -265,18 +469,14 @@ begin
     DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
       QConf.QueryComponentName);
     if not (DatasetComp is TDataSet) then
-    begin
-      FMessages.Add(Format('Dataset %s não encontrado.',
-        [QConf.QueryComponentName]));
-      Continue;
-    end;
+      raise Exception.CreateFmt('Dataset %s não encontrado.',
+        [QConf.QueryComponentName]);
 
     QConf.DataSourceName :=
       TFEQueryInspector.FindDataSourceName(FRoot, TDataSet(DatasetComp));
     if QConf.DataSourceName = '' then
     begin
       DSComp := MakeComponent(FRoot, 'TDataSource', 0, 0, 0, 0);
-      if DSComp = nil then Continue;
       if DatasetComp.Owner = FRoot then
         { Next to the dataset. }
         DSComp.DesignInfo := LeftTopToDesignInfo(
@@ -284,7 +484,8 @@ begin
           SmallInt(LongRec(DatasetComp.DesignInfo).Hi))
       else
         DSComp.DesignInfo := LeftTopToDesignInfo(
-          Scale(FE_MARGIN + QI * 56), Scale(FE_MARGIN));
+          Scale(FModel.TargetLeft + FE_MARGIN + QI * 56),
+          Scale(FModel.TargetTop + FE_MARGIN));
       TDataSource(DSComp).DataSet := TDataSet(DatasetComp);
       QConf.DataSourceName := DSComp.Name;
     end;
@@ -311,7 +512,13 @@ begin
       { The rules must be checked against what is really on the form. }
       QConf.Fields[FI].ComponentClass := Ctrl.ClassName;
       if FModel.Mode = cmDataAware then
+      begin
+        SetLength(FRebound, Length(FRebound) + 1);
+        FRebound[High(FRebound)].Control    := Ctrl;
+        FRebound[High(FRebound)].DataSource := GetObjectProp(Ctrl, 'DataSource');
+        FRebound[High(FRebound)].DataField  := GetStrProp(Ctrl, 'DataField');
         BindControl(Ctrl, QConf, QConf.Fields[FI]);
+      end;
       Inc(FReused);
     end;
     FModel.SetQuery(QI, QConf);
@@ -319,6 +526,16 @@ begin
 end;
 
 procedure TFEComponentGenerator.GeneratePlan(const APlan: TFELayoutPlan);
+
+  procedure WarnIfTooHigh(AHeight: Integer; AScrolls: Boolean);
+  begin
+    if ((AHeight > FModel.TargetHeight) and not AScrolls) or
+       (FModel.TargetTop + FModel.TargetHeight >
+        MulDiv(FRoot.ClientHeight, 96, RootPPI(FRoot))) then
+      FMessages.Add('Os campos não couberam na área livre do formulário. ' +
+        'Aumente o formulário e confira as posições.');
+  end;
+
 var
   PageCtrl: TPageControl;
   Sheet: TTabSheet;
@@ -328,7 +545,8 @@ begin
 
   if not APlan.UseTabs then
   begin
-    GeneratePage(APlan.Pages[0], FRoot, FModel.TargetTop,
+    WarnIfTooHigh(APlan.Pages[0].ContentHeight, APlan.Pages[0].UseScrollBox);
+    GeneratePage(APlan.Pages[0], FRoot, FModel.TargetLeft, FModel.TargetTop,
       FModel.TargetWidth, FModel.TargetHeight);
     Exit;
   end;
@@ -340,8 +558,8 @@ begin
       H := Max(H, APlan.Pages[I].ContentHeight + FE_TAB_HEADER_H);
 
   PageCtrl := TPageControl(MakeComponent(FRoot, 'TPageControl',
-    FE_MARGIN, FModel.TargetTop + FE_MARGIN, W, H));
-  if PageCtrl = nil then Exit;
+    FModel.TargetLeft + FE_MARGIN, FModel.TargetTop + FE_MARGIN, W, H));
+  WarnIfTooHigh(H + 2 * FE_MARGIN, False);
 
   for I := 0 to High(APlan.Pages) do
   begin
@@ -349,31 +567,29 @@ begin
       page as the component editor of the IDE does. }
     TCustomTabControl(PageCtrl).Pages.Add(APlan.Pages[I].Caption);
     Sheet := PageCtrl.Pages[PageCtrl.PageCount - 1];
+    FAdded.Add(Sheet);
     Sheet.Name    := FormEditingHook.CreateUniqueComponentName(Sheet);
     Sheet.Caption := APlan.Pages[I].Caption;
-    FAdded.Add(Sheet);
-    GeneratePage(APlan.Pages[I], Sheet, 0, W - FE_TAB_FRAME_W,
+    GeneratePage(APlan.Pages[I], Sheet, 0, 0, W - FE_TAB_FRAME_W,
       H - FE_TAB_HEADER_H);
   end;
   PageCtrl.PageIndex := 0;
 end;
 
 procedure TFEComponentGenerator.GeneratePage(const APage: TFELayoutPage;
-  AParent: TWinControl; ATop, AWidth, AHeight: Integer);
+  AParent: TWinControl; ALeft, ATop, AWidth, AHeight: Integer);
 var
   Box, Parent: TWinControl;
   GI, II: Integer;
 begin
   if APage.UseScrollBox then
   begin
-    Box := TWinControl(MakeComponent(AParent, 'TScrollBox', 0, ATop,
+    Box := TWinControl(MakeComponent(AParent, 'TScrollBox', ALeft, ATop,
       AWidth, AHeight));
-    if Box <> nil then
-    begin
-      if AParent <> FRoot then Box.Align := alClient;
-      AParent := Box;
-      ATop    := 0;
-    end;
+    if AParent <> FRoot then Box.Align := alClient;
+    AParent := Box;
+    ALeft   := 0;
+    ATop    := 0;
   end;
 
   for GI := 0 to High(APage.Groups) do
@@ -381,16 +597,15 @@ begin
       if Caption <> '' then
       begin
         Parent := TWinControl(MakeComponent(AParent, 'TGroupBox',
-          Bounds.Left, ATop + Bounds.Top,
+          ALeft + Bounds.Left, ATop + Bounds.Top,
           Bounds.Right - Bounds.Left, Bounds.Bottom - Bounds.Top));
-        if Parent = nil then Continue;
         TGroupBox(Parent).Caption := Caption;
         for II := 0 to High(Items) do
           CreateField(Items[II], Parent, 0, 0);
       end
       else
         for II := 0 to High(Items) do
-          CreateField(Items[II], AParent, Bounds.Left, ATop + Bounds.Top);
+          CreateField(Items[II], AParent, ALeft + Bounds.Left, ATop + Bounds.Top);
 end;
 
 procedure TFEComponentGenerator.CreateField(const AItem: TFELayoutItem;
@@ -403,15 +618,9 @@ begin
   QConf := FModel.GetQuery(AItem.QueryIndex);
   FM    := QConf.Fields[AItem.FieldIndex];
 
-  { Control first: without it there is no point in having the label. }
   with AItem.CtrlRect do
     Ctrl := MakeComponent(AParent, FM.ComponentClass, ADX + Left, ADY + Top,
       Right - Left, Bottom - Top);
-  if Ctrl = nil then
-  begin
-    FMessages.Add(Format('Campo %s não foi gerado.', [FM.FieldName]));
-    Exit;
-  end;
   Rename(Ctrl, TFEReuseDetector.ControlName(Ctrl.ClassName, FM.FieldName));
   SetupControl(Ctrl, QConf, FM);
   if FModel.Mode = cmDataAware then
@@ -422,13 +631,10 @@ begin
     with AItem.LabelRect do
       Lbl := MakeComponent(AParent, 'TLabel', ADX + Left, ADY + Top,
         Right - Left, Bottom - Top);
-    if Lbl <> nil then
-    begin
-      Rename(Lbl, TFEReuseDetector.ControlName('TLabel', FM.FieldName));
-      TLabel(Lbl).Caption := FM.LabelCaption;
-      if Ctrl is TWinControl then
-        TLabel(Lbl).FocusControl := TWinControl(Ctrl);
-    end;
+    Rename(Lbl, TFEReuseDetector.ControlName('TLabel', FM.FieldName));
+    TLabel(Lbl).Caption := FM.LabelCaption;
+    if Ctrl is TWinControl then
+      TLabel(Lbl).FocusControl := TWinControl(Ctrl);
   end;
 
   FM.GeneratedName := Ctrl.Name;

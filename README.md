@@ -22,8 +22,13 @@ campo e gera os componentes diretamente no form designer.
 - Datasets de `TDataModule` do projeto, desde que ele esteja aberto no designer.
   Um `TDataSource` já existente no próprio DataModule é reaproveitado.
 - Reaproveitamento de componentes já existentes ao regerar (pelo
-  vínculo `DataSource`/`DataField` ou, nos controles comuns, pelo nome gerado,
-  ex.: `EditNOME`).
+  vínculo `DataSource`/`DataField`). Os controles comuns não têm esse vínculo; o
+  dataset e o campo de cada um ficam registrados no arquivo do projeto (`.lpi`).
+  Sem registro, vale o nome gerado, ex.: `EditNOME`.
+- Os campos são colocados na maior área livre do formulário, sem cobrir painéis
+  nem controles existentes.
+- Se a criação de um componente falhar, tudo é desfeito e o formulário continua
+  como estava.
 - Preview visual do formulário antes de aplicar as mudanças.
 - Import/export da configuração do wizard como JSON, para reutilizar o mesmo
   mapeamento em outros formulários.
@@ -52,7 +57,7 @@ Packages > Rebuild IDE...
 3. Siga os 7 passos do wizard: tipo de componente, dataset(s), mapeamento de
    campos, layout, validação, preview e confirmação.
 4. Clique em **Gerar** — os componentes são criados no form designer via
-   `FormEditingHook`, preservando Undo nativo do Lazarus.
+   `FormEditingHook`, e o Undo do Lazarus remove os componentes criados.
 
 ## Testes
 

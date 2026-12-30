@@ -23,8 +23,10 @@ type
     { True after a JSON import: Step 2 may then apply the imported field
       settings to a dataset with another name. }
     Imported:                Boolean;
-    { Free client area of the target form, in 96-dpi pixels. TargetTop is
-      where it starts, below the controls already on the form. }
+    { Free area of the target form, in 96-dpi pixels. HasRoom is False when
+      the form has none; the other values then mean nothing. }
+    HasRoom:                 Boolean;
+    TargetLeft:              Integer;
     TargetTop:               Integer;
     TargetWidth:             Integer;
     TargetHeight:            Integer;
@@ -33,6 +35,10 @@ type
     { Data modules open in the IDE; their datasets can be used too, as
       "DataModule1.SQLQuery1". Not owned. }
     DataModules:             TFPList;
+    { Which field each generated control stands for, kept in the project:
+      "EditNOME=SQLQuery1/NOME". Controls that are not data-aware have nothing
+      else that tells. }
+    ControlOwners:           TStringList;
 
     constructor Create;
     destructor Destroy; override;
@@ -47,6 +53,8 @@ type
       put both datasets on one tab. }
     function  NewTabCaption(const AName, APath: string): string;
     function  TotalFieldCount: Integer;
+    { Takes over everything that is part of a saved configuration. }
+    procedure AssignConfig(ASource: TFEWizardModel);
 
     { Rebuild SuggestedClass for every field when mode changes,
       preserving manual overrides (UserOverridden = True). }
@@ -70,14 +78,17 @@ begin
   GenerateValidation      := True;
   ExportJsonAfterGenerate := False;
   Imported                := False;
+  HasRoom                 := True;
   TargetWidth             := 560;
   TargetHeight            := 400;
   DataModules             := TFPList.Create;
+  ControlOwners           := TStringList.Create;
   SetLength(FQueries, 0);
 end;
 
 destructor TFEWizardModel.Destroy;
 begin
+  ControlOwners.Free;
   DataModules.Free;
   inherited Destroy;
 end;
@@ -135,6 +146,19 @@ begin
   Result := 0;
   for I := 0 to High(FQueries) do
     Inc(Result, Length(FQueries[I].Fields));
+end;
+
+procedure TFEWizardModel.AssignConfig(ASource: TFEWizardModel);
+begin
+  Mode                    := ASource.Mode;
+  LayoutMode              := ASource.LayoutMode;
+  ColumnCount             := ASource.ColumnCount;
+  UseScrollBox            := ASource.UseScrollBox;
+  UsePageControl          := ASource.UsePageControl;
+  GenerateEventStubs      := ASource.GenerateEventStubs;
+  GenerateValidation      := ASource.GenerateValidation;
+  ExportJsonAfterGenerate := ASource.ExportJsonAfterGenerate;
+  FQueries                := Copy(ASource.FQueries);
 end;
 
 procedure TFEWizardModel.RefreshSuggestions;

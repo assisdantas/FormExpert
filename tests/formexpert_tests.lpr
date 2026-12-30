@@ -7,11 +7,12 @@ program formexpert_tests;
 {$mode objfpc}{$H+}
 
 uses
-  Interfaces, Classes, consoletestrunner, fe_testcases;
+  Interfaces, Forms, Classes, consoletestrunner, fe_testcases;
 
 var
   App: TTestRunner;
 begin
+  Application.Initialize;   // registers the window classes of the LCL
   App := TTestRunner.Create(nil);
   App.Initialize;
   App.Run;

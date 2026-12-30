@@ -12,6 +12,9 @@
     </General>
     <RequiredPackages>
       <Item>
+        <PackageName Value="IDEIntf"/>
+      </Item>
+      <Item>
         <PackageName Value="CodeTools"/>
       </Item>
       <Item>

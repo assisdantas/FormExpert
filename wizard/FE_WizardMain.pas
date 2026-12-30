@@ -49,6 +49,7 @@ type
     procedure BtnCancelClick(Sender: TObject);
     procedure SaveCurrentStep;
     procedure UpdateNavButtons;
+    function  CanGenerate: Boolean;
     function  ValidateCurrentStep: Boolean;
     procedure RecomputeColumnLayout;
     procedure RunGeneration;
@@ -235,6 +236,7 @@ begin
   if ARoot <> nil then
     FModel.TargetFormClassName := ARoot.ClassName;
   TFEComponentGenerator.MeasureTarget(ARoot, FModel);
+  TFEComponentGenerator.LoadControlOwners(ADesigner, FModel);
   { The same list the Object Inspector offers for a DataSet property. }
   if GlobalDesignHook <> nil then
     GlobalDesignHook.GetComponentNames(GetTypeData(TDataSet.ClassInfo),
@@ -338,12 +340,23 @@ begin
     FBtnNext.Caption := 'Próximo >';
 end;
 
+{ Tells now what would make the generation refuse to start in the last step. }
+function TFEWizardMain.CanGenerate: Boolean;
+var
+  Problem: string;
+begin
+  Problem := TFEComponentGenerator.FindProblem(FFormRoot, FModel);
+  Result  := Problem = '';
+  if not Result then
+    MessageDlg('FormExpert', Problem, mtWarning, [mbOK], 0);
+end;
+
 function TFEWizardMain.ValidateCurrentStep: Boolean;
 begin
   case FStep of
     1: Result := FStepMode.Validate;
     2: Result := FStepQuery.Validate;
-    3: Result := FStepFields.Validate;
+    3: Result := FStepFields.Validate and CanGenerate;
     4: Result := FStepLayout.Validate;
     5: Result := FStepValidation.Validate;
     6: Result := True;
@@ -412,19 +425,14 @@ begin
   FStepConfirm.SaveToModel;
   RecomputeColumnLayout;
 
-  Done := False;
   Gen := TFEComponentGenerator.Create(FDesigner);
   try
-    try
-      Done := Gen.Execute(FModel);
+    Done := Gen.Execute(FModel);
+    Msg  := '';
+    if Done then
       Msg := Format('%d campo(s) gerado(s), %d já existente(s) mantido(s).',
-        [Gen.CreatedCount, Gen.ReusedCount]);
-    except
-      on E: Exception do
-        Msg := 'Erro ao gerar os componentes: ' + E.Message;
-    end;
-    if Gen.Messages.Count > 0 then
-      Msg := Msg + LineEnding + LineEnding + Gen.Messages.Text;
+        [Gen.CreatedCount, Gen.ReusedCount]) + LineEnding + LineEnding;
+    Msg := TrimRight(Msg + Gen.Messages.Text);
   finally
     Gen.Free;
   end;
@@ -436,12 +444,10 @@ begin
     MessageDlg('FormExpert', Msg, mtInformation, [mbOK], 0)
   else
     MessageDlg('FormExpert', Msg, mtError, [mbOK], 0);
-  { Close even after an error: part of the components may exist already, and a
-    second click would work on outdated information. }
+  { After an error the form is as it was: stay open, so that the user can fix the
+    cause without configuring everything again. }
   if Done then
-    ModalResult := mrOK
-  else
-    ModalResult := mrCancel;
+    ModalResult := mrOK;
 end;
 
 { Returns the text to show to the user. }

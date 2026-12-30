@@ -53,6 +53,12 @@ type
     class function HasOwnCaption(const AClassName: string): Boolean;
     class function ControlHeight(const AMapping: TFEFieldMapping): Integer;
 
+    { The largest rectangle of ARegion that is clear of AObstacles and at least
+      AMinWidth x AMinHeight. }
+    class function FindFreeRect(const ARegion: TRect;
+      const AObstacles: array of TRect; AMinWidth, AMinHeight: Integer;
+      out AFree: TRect): Boolean;
+
     { Fields with ExistingComponentName <> '' are already on the form and are
       left out of the plan. }
     class function BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
@@ -150,6 +156,51 @@ begin
       AWidth - 2 * FE_MARGIN, Y + FE_GROUP_HEAD_H + FE_GROUP_FRAME)
   else
     AGroup.Bounds := Bounds(0, ATop, AWidth, Y);
+end;
+
+class function TFELayoutEngine.FindFreeRect(const ARegion: TRect;
+  const AObstacles: array of TRect; AMinWidth, AMinHeight: Integer;
+  out AFree: TRect): Boolean;
+var
+  L, R, T, I, Y, Bottom: Integer;
+  X1, X2: Integer;
+  Best, Area: Int64;
+begin
+  AFree := Rect(0, 0, 0, 0);
+  Best  := 0;
+  { The largest free rectangle touches an obstacle or the border on every side.
+    Index -1 stands for the border. }
+  for L := -1 to High(AObstacles) do
+  begin
+    X1 := ARegion.Left;
+    if L >= 0 then X1 := Max(X1, AObstacles[L].Right);
+    for R := -1 to High(AObstacles) do
+    begin
+      X2 := ARegion.Right;
+      if R >= 0 then X2 := Min(X2, AObstacles[R].Left);
+      if X2 - X1 < AMinWidth then Continue;
+      for T := -1 to High(AObstacles) do
+      begin
+        Y := ARegion.Top;
+        if T >= 0 then Y := Max(Y, AObstacles[T].Bottom);
+        Area := Int64(X2 - X1) * (ARegion.Bottom - Y);
+        if (ARegion.Bottom - Y < AMinHeight) or (Area <= Best) then Continue;
+        { Down to the first obstacle below Y; none may lie across Y. }
+        Bottom := ARegion.Bottom;
+        for I := 0 to High(AObstacles) do
+          if (AObstacles[I].Left < X2) and (AObstacles[I].Right > X1) and
+             (AObstacles[I].Bottom > Y) then
+            Bottom := Min(Bottom, AObstacles[I].Top);
+        Area := Int64(X2 - X1) * (Bottom - Y);
+        if (Bottom - Y >= AMinHeight) and (Area > Best) then
+        begin
+          Best  := Area;
+          AFree := Rect(X1, Y, X2, Bottom);
+        end;
+      end;
+    end;
+  end;
+  Result := Best > 0;
 end;
 
 class function TFELayoutEngine.BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;

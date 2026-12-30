@@ -6,11 +6,29 @@ interface
 
 uses
   Classes, SysUtils, Types, fpcunit, testregistry, DB, BufDataset, Controls, StdCtrls,
-  Forms, DBCtrls, CodeCache, CodeToolManager,
+  Forms, DBCtrls, ExtCtrls, ComCtrls, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
-  FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder;
+  FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
+  FE_ComponentGenerator;
 
 type
+  { Stands in for the form editor of the IDE; only what the generator calls. }
+  TFakeFormEditor = class(TAbstractFormEditor)
+  public
+    FailAt:  Integer;   // the n-th component cannot be created; 0 = never
+    Created: Integer;
+    function CreateUniqueComponentName(AComponent: TComponent): string; override;
+    function CreateComponent(ParentComp: TComponent; TypeClass: TComponentClass;
+      const AUnitName: shortstring; X, Y, W, H: Integer;
+      DisableAutoSize: boolean): TComponent; override;
+  end;
+
+  TFakeDesigner = class(TIDesigner)
+  public
+    constructor Create(ARoot: TComponent);
+    procedure Modified; override;
+  end;
+
   TFormExpertTests = class(TTestCase)
   private
     FModel: TFEWizardModel;
@@ -43,9 +61,82 @@ type
     procedure AddMethodToSource;
     procedure FillEmptyMethods;
     procedure DataModulePaths;
+    procedure JsonErrorKeepsModel;
+    procedure ReuseExactNameFirst;
+    procedure ReuseOtherDatasetsControl;
+  end;
+
+  { The generator on a real form, with a fake form editor. }
+  TGeneratorTests = class(TTestCase)
+  private
+    FEditor:   TFakeFormEditor;
+    FForm:     TForm;
+    FDesigner: TFakeDesigner;
+    FModel:    TFEWizardModel;
+    FGen:      TFEComponentGenerator;
+    FDataset:  TBufDataset;
+    procedure AddDataset(const AName: string; const AFields: array of string);
+    function  Block(AClass: TControlClass; X, Y, W, H: Integer;
+      AAlign: TAlign = alNone): TControl;
+    function  Snapshot: string;
+    procedure CheckNothingCovered;
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure GenerateBindsAndRebinds;
+    procedure AreaBetweenPanels;
+    procedure AreaAboveLooseButton;
+    procedure AreaBesideButtonColumn;
+    procedure AreaIsFastWithManyControls;
+    procedure ClientAlignedLeavesNoRoom;
+    procedure FullFormGoesBelow;
+    procedure EveryFailureUndoesEverything;
+    procedure UnknownClassStopsBefore;
+    procedure SecondDatasetGetsItsOwnControls;
   end;
 
 implementation
+
+function TFakeFormEditor.CreateUniqueComponentName(AComponent: TComponent): string;
+var
+  N: Integer;
+begin
+  N := 1;
+  repeat
+    Result := Copy(AComponent.ClassName, 2, MaxInt) + IntToStr(N);
+    Inc(N);
+  until AComponent.Owner.FindComponent(Result) = nil;
+end;
+
+function TFakeFormEditor.CreateComponent(ParentComp: TComponent;
+  TypeClass: TComponentClass; const AUnitName: shortstring; X, Y, W, H: Integer;
+  DisableAutoSize: boolean): TComponent;
+var
+  Root: TComponent;
+begin
+  Inc(Created);
+  if Created = FailAt then Exit(nil);
+  Root := ParentComp;
+  if Root.Owner <> nil then Root := Root.Owner;
+  Result := TypeClass.Create(Root);
+  Result.Name := CreateUniqueComponentName(Result);
+  if Result is TControl then
+  begin
+    TControl(Result).SetBounds(X, Y, W, H);
+    TControl(Result).Parent := ParentComp as TWinControl;
+  end;
+end;
+
+constructor TFakeDesigner.Create(ARoot: TComponent);
+begin
+  inherited Create;
+  FLookupRoot := ARoot;
+end;
+
+procedure TFakeDesigner.Modified;
+begin
+end;
 
 procedure TFormExpertTests.SetUp;
 begin
@@ -517,7 +608,342 @@ begin
   end;
 end;
 
+procedure TFormExpertTests.JsonErrorKeepsModel;
+
+  procedure Check(const S: string);
+  begin
+    try
+      TFEJsonSerializer.JsonToModel(S, FModel);
+    except
+      on E: EFEJsonError do
+      begin
+        AssertEquals(S, 1, FModel.QueryCount);
+        AssertEquals(S, 4, FModel.ColumnCount);
+        AssertTrue(S, FModel.Mode = cmDataAware);
+        AssertFalse(S, FModel.Imported);
+        Exit;
+      end;
+    end;
+    Fail('accepted: ' + S);
+  end;
+
+begin
+  AddQuery('A', 2);
+  FModel.ColumnCount := 4;
+  Check('{"mode":"standard","columnCount":1,"queries":[1]}');
+  Check('{"mode":"standard","queries":[{"fields":[5]}]}');
+  Check('{"queries":[{"fields":[{"fieldName":"X","eventStubs":[{}]}]}]}');
+end;
+
+procedure TFormExpertTests.ReuseExactNameFirst;
+var
+  Root: TComponent;
+  Q: TFEQueryConfig;
+begin
+  Root := TComponent.Create(nil);
+  try
+    FModel.Mode := cmStandard;
+    AddQuery('A', 2);
+    Q := FModel.GetQuery(0);
+    Q.Fields[0].FieldName := 'TEL';
+    Q.Fields[1].FieldName := 'TEL_2';
+    Q.Fields[0].ComponentClass := 'TEdit';
+    Q.Fields[1].ComponentClass := 'TEdit';
+    FModel.SetQuery(0, Q);
+    TEdit.Create(Root).Name := 'EditTEL_2';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+    AssertEquals('EditTEL_2', FModel.GetQuery(0).Fields[1].ExistingComponentName);
+  finally
+    Root.Free;
+  end;
+end;
+
+procedure TFormExpertTests.ReuseOtherDatasetsControl;
+var
+  Root: TComponent;
+  Q: TFEQueryConfig;
+  DS: TBufDataset;
+begin
+  Root := TComponent.Create(nil);
+  try
+    FModel.Mode := cmStandard;
+    AddQuery('Fornecedores', 1);
+    Q := FModel.GetQuery(0);
+    Q.Fields[0].ComponentClass := 'TEdit';
+    FModel.SetQuery(0, Q);
+    DS := TBufDataset.Create(Root);
+    DS.Name := 'Clientes';
+    TEdit.Create(Root).Name := 'EditF0';
+
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('without a record the name decides', 'EditF0',
+      FModel.GetQuery(0).Fields[0].ExistingComponentName);
+
+    FModel.ControlOwners.Values['EditF0'] := 'Clientes/F0';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+
+    { The dataset was renamed: its records must not cause duplicates. }
+    DS.Name := 'QryClientes';
+    TFEReuseDetector.Detect(Root, FModel);
+    AssertEquals('EditF0', FModel.GetQuery(0).Fields[0].ExistingComponentName);
+  finally
+    Root.Free;
+  end;
+end;
+
+{ ---- TGeneratorTests ---- }
+
+procedure TGeneratorTests.SetUp;
+begin
+  FEditor := TFakeFormEditor.Create;
+  FormEditingHook  := FEditor;
+  GlobalDesignHook := TPropertyEditorHook.Create(nil);
+  FForm := TForm.CreateNew(nil);
+  FForm.Name := 'Form1';
+  FForm.SetBounds(0, 0, 600, 400);
+  FForm.HandleNeeded;
+  FDesigner := TFakeDesigner.Create(FForm);
+  FModel := TFEWizardModel.Create;
+  FModel.GenerateValidation := False;   // needs the IDE
+  FGen := TFEComponentGenerator.Create(FDesigner);
+end;
+
+procedure TGeneratorTests.TearDown;
+begin
+  FGen.Free;
+  FModel.Free;
+  FDesigner.Free;
+  FForm.Free;
+  FreeAndNil(GlobalDesignHook);
+  FormEditingHook := nil;
+  FEditor.Free;
+end;
+
+procedure TGeneratorTests.AddDataset(const AName: string;
+  const AFields: array of string);
+var
+  Q: TFEQueryConfig;
+  I: Integer;
+begin
+  FDataset := TBufDataset(FForm.FindComponent(AName));
+  if FDataset = nil then
+  begin
+    FDataset := TBufDataset.Create(FForm);
+    FDataset.Name := AName;
+    for I := 0 to High(AFields) do
+      FDataset.FieldDefs.Add(AFields[I], ftString, 30);
+  end;
+  Q := Default(TFEQueryConfig);
+  Q.QueryComponentName := AName;
+  Q.TabCaption := AName;
+  Q.Fields := TFEQueryInspector.ReadFieldMappings(FDataset, FModel.Mode);
+  FModel.AddQuery(Q);
+end;
+
+function TGeneratorTests.Block(AClass: TControlClass; X, Y, W, H: Integer;
+  AAlign: TAlign): TControl;
+begin
+  Result := AClass.Create(FForm);
+  Result.SetBounds(X, Y, W, H);
+  Result.Align  := AAlign;
+  Result.Parent := FForm;
+end;
+
+{ Everything on the form that a generation could change. }
+function TGeneratorTests.Snapshot: string;
+var
+  I: Integer;
+  C: TComponent;
+begin
+  Result := '';
+  for I := 0 to FForm.ComponentCount - 1 do
+  begin
+    C := FForm.Components[I];
+    Result := Result + C.Name + ':' + C.ClassName;
+    if C is TDBEdit then
+      Result := Result + '(' + TDBEdit(C).DataField + ',' +
+        BoolToStr(TDBEdit(C).DataSource <> nil, True) + ')';
+    Result := Result + ';';
+  end;
+end;
+
+{ No control directly on the form overlaps another one or leaves the form. }
+procedure TGeneratorTests.CheckNothingCovered;
+var
+  I, J: Integer;
+  R: TRect;
+begin
+  for I := 0 to FForm.ControlCount - 1 do
+  begin
+    AssertTrue(FForm.Controls[I].Name + ' inside the form',
+      (FForm.Controls[I].BoundsRect.Bottom <= FForm.ClientHeight) and
+      (FForm.Controls[I].BoundsRect.Right <= FForm.ClientWidth));
+    for J := I + 1 to FForm.ControlCount - 1 do
+      AssertFalse(FForm.Controls[I].Name + '/' + FForm.Controls[J].Name,
+        IntersectRect(R, FForm.Controls[I].BoundsRect, FForm.Controls[J].BoundsRect));
+  end;
+end;
+
+procedure TGeneratorTests.GenerateBindsAndRebinds;
+var
+  E: TDBEdit;
+begin
+  AddDataset('Q', ['A', 'B']);
+  E := TDBEdit(Block(TDBEdit, 10, 10, 100, 23));
+  E.Name := 'DBEditA';       // generated name, binding lost
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(1, FGen.CreatedCount);
+  AssertEquals(1, FGen.ReusedCount);
+  AssertEquals('A', E.DataField);
+  AssertTrue(E.DataSource.DataSet = FDataset);
+  E := FForm.FindComponent('DBEditB') as TDBEdit;
+  AssertTrue(E.DataSource.DataSet = FDataset);
+  AssertEquals('', FGen.Messages.Text);
+end;
+
+procedure TGeneratorTests.AreaBetweenPanels;
+begin
+  AddDataset('Q', ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L',
+    'M', 'N', 'O', 'P', 'Q', 'R']);
+  { A hidden form does not align its controls yet: place them where they end up. }
+  Block(TPanel, 0, 0, FForm.ClientWidth, 40, alTop);
+  Block(TPanel, 0, FForm.ClientHeight - 50, FForm.ClientWidth, 50, alBottom);
+  Block(TPanel, 0, 40, 90, FForm.ClientHeight - 90, alLeft);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(18, FGen.CreatedCount);
+  CheckNothingCovered;
+end;
+
+procedure TGeneratorTests.AreaAboveLooseButton;
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  Block(TButton, 480, 365, 100, 25);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('starts at the top', 0, FModel.TargetTop);
+  CheckNothingCovered;
+end;
+
+procedure TGeneratorTests.AreaBesideButtonColumn;
+begin
+  AddDataset('Q', ['A', 'B', 'C', 'D', 'E', 'F']);
+  Block(TButton, 490, 10, 100, 180);
+  Block(TButton, 490, 200, 100, 190);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(6, FGen.CreatedCount);
+  CheckNothingCovered;
+end;
+
+procedure TGeneratorTests.AreaIsFastWithManyControls;
+var
+  I: Integer;
+  T: QWord;
+begin
+  for I := 0 to 299 do
+    Block(TLabel, 7 * (I mod 20), 5 + 24 * (I div 20) + I mod 3, 6, 15);
+  T := GetTickCount64;
+  TFEComponentGenerator.MeasureTarget(FForm, FModel);
+  AssertTrue(FModel.TargetLeft >= 139);
+  AssertTrue('slow', GetTickCount64 - T < 1000);
+end;
+
+procedure TGeneratorTests.ClientAlignedLeavesNoRoom;
+var
+  Before: string;
+begin
+  AddDataset('Q', ['A']);
+  Block(TPanel, 0, 0, 10, 10, alClient);
+  Before := Snapshot;
+  AssertFalse(FGen.Execute(FModel));
+  AssertTrue(Pos('área livre', FGen.Messages.Text) > 0);
+  AssertEquals(Before, Snapshot);
+end;
+
+procedure TGeneratorTests.FullFormGoesBelow;
+begin
+  AddDataset('Q', ['A']);
+  Block(TMemo, 0, 0, 600, 390);
+  AssertTrue(FGen.Execute(FModel));
+  AssertTrue(FModel.TargetTop >= 390);
+  AssertTrue('told', Pos('não couberam', FGen.Messages.Text) > 0);
+end;
+
+procedure TGeneratorTests.EveryFailureUndoesEverything;
+var
+  Before: string;
+  Total, N: Integer;
+  E: TDBEdit;
+begin
+  FModel.LayoutMode := lmTabs;
+  AddDataset('Q', ['A', 'B', 'C']);
+  AddDataset('R', ['A', 'D']);
+  E := TDBEdit(Block(TDBEdit, 10, 10, 100, 23));
+  E.Name := 'DBEditB';
+  Before := Snapshot;
+  { Fail at the first component, then at the second... until none fails. }
+  Total := 0;
+  for N := 1 to 100 do
+  begin
+    FEditor.Created := 0;
+    FEditor.FailAt  := N;
+    if FGen.Execute(FModel) then
+    begin
+      Total := N - 1;
+      Break;
+    end;
+    AssertEquals('failure ' + IntToStr(N), Before, Snapshot);
+    AssertTrue(Pos('continua como estava', FGen.Messages.Text) > 0);
+    AssertEquals(0, FGen.CreatedCount);
+  end;
+  { 2 TDataSource, 1 TPageControl, 4 controls with labels }
+  AssertEquals(11, Total);
+  AssertEquals(4, FGen.CreatedCount);
+end;
+
+procedure TGeneratorTests.UnknownClassStopsBefore;
+var
+  Q: TFEQueryConfig;
+  Before: string;
+begin
+  AddDataset('Q', ['A', 'B']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[1].ComponentClass := 'TNaoExiste';
+  FModel.SetQuery(0, Q);
+  Before := Snapshot;
+  AssertFalse(FGen.Execute(FModel));
+  AssertTrue(Pos('B: TNaoExiste', FGen.Messages.Text) > 0);
+  AssertEquals(Before, Snapshot);
+  Q.Fields[1].ComponentClass := 'TDataSource';   // exists, but is not visual
+  FModel.SetQuery(0, Q);
+  AssertFalse(FGen.Execute(FModel));
+  AssertEquals(0, FEditor.Created);
+end;
+
+procedure TGeneratorTests.SecondDatasetGetsItsOwnControls;
+
+  procedure Generate(const AName: string; ACreated, AReused: Integer);
+  begin
+    FModel.ClearQueries;
+    AddDataset(AName, ['NOME', 'TEL', 'TEL_2']);
+    AssertTrue(AName, FGen.Execute(FModel));
+    AssertEquals(AName + ' created', ACreated, FGen.CreatedCount);
+    AssertEquals(AName + ' reused', AReused, FGen.ReusedCount);
+  end;
+
+begin
+  FModel.Mode := cmStandard;
+  FForm.Height := 900;
+  Generate('Clientes', 3, 0);
+  Generate('Fornecedores', 3, 0);
+  Generate('Clientes', 0, 3);
+  Generate('Fornecedores', 0, 3);
+  AssertEquals('Fornecedores/NOME', FModel.ControlOwners.Values['EditNOME_2']);
+  CheckNothingCovered;
+end;
+
 initialization
   RegisterTest(TFormExpertTests);
+  RegisterTest(TGeneratorTests);
 
 end.
