@@ -11,7 +11,13 @@ campo e gera os componentes diretamente no form designer.
   com sugestão de componente por tipo de campo (editável pelo usuário).
 - Leitura das propriedades dos campos: rótulo (`DisplayLabel`), `Visible`,
   `ReadOnly`, casas decimais e campos calculados ou lookup. Ocultos vêm
-  desmarcados; calculados e lookup, como somente leitura e sem validação.
+  desmarcados; calculados, como somente leitura e sem validação. Um campo lookup
+  recebe um `TDBLookupComboBox`.
+- Regras de sugestão suas, por nome, tipo e tamanho do campo (botão **Regras...**
+  no passo 3). Exemplo: texto de tamanho 1 vira `TDBCheckBox` com os valores S e
+  N. As regras valem para todos os projetos.
+- Opções por componente (botão **Opções...**): casas decimais do
+  `TFloatSpinEdit`, valores da caixa de seleção e lista do `TDBLookupComboBox`.
 - Escolha e ordem dos campos no passo 3. Se o dataset mudar, o que você não
   alterou acompanha a mudança.
 - Dois modos: **data-aware** (`TDBEdit`, `TDBCheckBox`, `TDBMemo`...) ou
@@ -30,9 +36,15 @@ campo e gera os componentes diretamente no form designer.
   vínculo `DataSource`/`DataField`). Os controles comuns não têm esse vínculo; o
   dataset e o campo de cada um ficam registrados no arquivo do projeto (`.lpi`).
   Sem registro, vale o nome gerado, ex.: `EditNOME`.
+- Comparação com o que já está no formulário: o passo 7 lista controles de campos
+  que não existem mais, componentes diferentes do escolhido e mudanças de rótulo,
+  tamanho, casas decimais e somente leitura. Só muda o que você marcar, e excluir
+  pede confirmação.
 - Escolha de onde gerar: formulário, painel, aba, grupo ou `TScrollBox`. No modo
   automático, campos novos entram junto dos que o dataset já tem, e abas e
   grupos existentes com o mesmo título são aproveitados.
+- Largura proporcional ao tamanho do campo (opcional), e rótulos longos quebrados
+  em linhas para não invadir a coluna ao lado.
 - Os campos são colocados na maior área livre desse lugar, sem cobrir painéis
   nem controles existentes.
 - Se a criação de um componente falhar, tudo é desfeito e o formulário continua

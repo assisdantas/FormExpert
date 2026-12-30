@@ -148,6 +148,7 @@ begin
     'targetContainer',         AModel.TargetContainer,
     'useScrollBox',            AModel.UseScrollBox,
     'usePageControl',          AModel.UsePageControl,
+    'proportionalWidth',       AModel.ProportionalWidth,
     'generateEventStubs',      AModel.GenerateEventStubs,
     'generateValidation',      AModel.GenerateValidation,
     'exportJsonAfterGenerate', AModel.ExportJsonAfterGenerate,
@@ -178,6 +179,8 @@ begin
   AModel.TargetContainer         := Root.Get('targetContainer', '');
   AModel.UseScrollBox            := Root.Get('useScrollBox', True);
   AModel.UsePageControl          := Root.Get('usePageControl', False);
+  { Files of older versions keep the look they were saved with. }
+  AModel.ProportionalWidth       := Root.Get('proportionalWidth', False);
   AModel.GenerateEventStubs      := Root.Get('generateEventStubs', False);
   AModel.GenerateValidation      := Root.Get('generateValidation', True);
   AModel.ExportJsonAfterGenerate := Root.Get('exportJsonAfterGenerate', False);

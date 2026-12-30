@@ -9,7 +9,8 @@ uses
   Forms, DBCtrls, ExtCtrls, ComCtrls, Spin, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
   FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
-  FE_ComponentGenerator, FE_TargetFinder, FE_SuggestionRules;
+  FE_ComponentGenerator, FE_TargetFinder, FE_SuggestionRules,
+  FE_FormDiff;
 
 type
   { Stands in for the form editor of the IDE; only what the generator calls. }
@@ -80,6 +81,10 @@ type
     procedure RulesFile;
     procedure RulesProblems;
     procedure JsonFieldOptions;
+    procedure LayoutLongLabel;
+    procedure LayoutProportional;
+    procedure JsonProportional;
+    procedure RuleNotes;
   end;
 
   { The generator on a real form, with a fake form editor. }
@@ -100,6 +105,8 @@ type
     function  ParentOf(const AControl: string): string;
     function  Snapshot: string;
     procedure CheckNothingCovered;
+    { The texts of the changes; those that contain AMark get selected. }
+    function  Compare(const AMark: string = '-'): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -133,6 +140,16 @@ type
     procedure LookupList;
     procedure LookupWithoutList;
     procedure LookupListMissing;
+    procedure DiffOfFreshFormIsEmpty;
+    procedure DiffProperties;
+    procedure DiffRemovedField;
+    procedure DiffRemovedStandard;
+    procedure DiffReplace;
+    procedure DiffReplaceFailureUndoes;
+    procedure DiffKeepsSelection;
+    procedure AdoptsExistingClass;
+    procedure LongLabelsStayInTheirColumn;
+    procedure LongCheckBoxIsCut;
   end;
 
 implementation
@@ -1174,6 +1191,105 @@ begin
   AssertEquals(Json, TFEJsonSerializer.ModelToJson(FModel));
 end;
 
+procedure TFormExpertTests.LayoutLongLabel;
+var
+  Q: TFEQueryConfig;
+  Plan: TFELayoutPlan;
+begin
+  AddQuery('Q', 4);
+  FModel.TargetWidth := 300;
+  Q := FModel.GetQuery(0);
+  Q.Fields[1].LabelCaption := 'Percentual de desconto concedido ao cliente na venda';
+  FModel.SetQuery(0, Q);
+  Plan := TFELayoutEngine.BuildPlan(FModel);
+  CheckNoOverlap(Plan);
+  with Plan.Pages[0].Groups[0] do
+  begin
+    AssertTrue('more than one line', Items[1].LabelRect.Bottom -
+      Items[1].LabelRect.Top > FE_LABEL_H);
+    AssertEquals('controls line up', Items[0].CtrlRect.Top, Items[1].CtrlRect.Top);
+    AssertEquals('labels sit on the controls', Items[0].LabelRect.Bottom,
+      Items[1].LabelRect.Bottom);
+    AssertTrue('in its column', Items[0].LabelRect.Right <= Items[1].LabelRect.Left);
+    AssertEquals('the next row is normal', FE_LABEL_H,
+      Items[2].CtrlRect.Top - 2 - Items[2].LabelRect.Top);
+  end;
+  { A single word cannot break. }
+  AssertEquals(FE_LABEL_H, TFELayoutEngine.LabelHeight(StringOfChar('W', 90), 50));
+  AssertEquals(FE_LABEL_H, TFELayoutEngine.LabelHeight('', 50));
+end;
+
+procedure TFormExpertTests.LayoutProportional;
+var
+  F: TFEFieldMapping;
+
+  function W(AKind: TFEFieldKind; const AClass: string; ASize: Integer): Integer;
+  begin
+    F.FieldKind := AKind;
+    F.ComponentClass := AClass;
+    F.ValidationRule.MaxLength := ASize;
+    F.Source.MaxLength := 0;
+    Result := TFELayoutEngine.ControlWidth(F, True, 300);
+  end;
+
+begin
+  F := NewField('A', 0);
+  F.Width := FE_CTRL_W;
+  AssertEquals('never too small', 60, W(fkString, 'TDBEdit', 1));
+  AssertTrue(W(fkString, 'TDBEdit', 10) < W(fkString, 'TDBEdit', 20));
+  AssertEquals(300, W(fkString, 'TDBEdit', 100));
+  AssertEquals('unknown size', 300, W(fkString, 'TDBEdit', 0));
+  AssertEquals(300, W(fkMemo, 'TDBMemo', 0));
+  AssertTrue(W(fkDate, 'TDBDateTimePicker', 0) < W(fkDateTime, 'TDBDateTimePicker', 0));
+  AssertTrue(W(fkInteger, 'TDBEdit', 0) < W(fkLargeInt, 'TDBEdit', 0));
+  AssertEquals('the caption needs room', 300, W(fkBoolean, 'TDBCheckBox', 0));
+  AssertEquals('fixed', FE_CTRL_W, TFELayoutEngine.ControlWidth(
+    NewField('A', 5), False, 300));
+  F := NewField('A', 5);
+  F.Width := 222;
+  AssertEquals('chosen in the file', 222, TFELayoutEngine.ControlWidth(F, True, 300));
+  AssertEquals('never beyond the column', 100, TFELayoutEngine.ControlWidth(F, True, 100));
+end;
+
+procedure TFormExpertTests.JsonProportional;
+var
+  Json: string;
+begin
+  AddQuery('Q', 1);
+  AssertTrue(FModel.ProportionalWidth);
+  Json := TFEJsonSerializer.ModelToJson(FModel);
+  TFEJsonSerializer.JsonToModel(Json, FModel);
+  AssertTrue(FModel.ProportionalWidth);
+  TFEJsonSerializer.JsonToModel('{"queries":[]}', FModel);
+  AssertFalse('older file', FModel.ProportionalWidth);
+end;
+
+procedure TFormExpertTests.RuleNotes;
+var
+  F: TFEFieldMapping;
+
+  function Note(const AClass: string; AMode: TFEComponentMode): string;
+  begin
+    F.ComponentClass := AClass;
+    Result := TFEValidationBuilder.RuleNote(F, AMode);
+  end;
+
+begin
+  F := NewField('A', 0);
+  AssertEquals('no rule', '', Note('TJvEdit', cmStandard));
+  F.ValidationRule.Required := True;
+  AssertEquals('', Note('TEdit', cmStandard));
+  AssertEquals('', Note('TDateTimePicker', cmStandard));
+  AssertTrue(Note('TSpinEdit', cmStandard) <> '');
+  AssertTrue(Note('TCheckBox', cmStandard) <> '');
+  AssertTrue(Note('TJvEdit', cmStandard) <> '');
+  AssertEquals('reads the field', '', Note('TJvDBEdit', cmDataAware));
+  F.ValidationRule.Required := False;
+  F.ValidationRule.HasMax := True;
+  AssertEquals('limits are checked', '', Note('TSpinEdit', cmStandard));
+  AssertTrue(Note('TJvEdit', cmStandard) <> '');
+end;
+
 { ---- TGeneratorTests ---- }
 
 procedure TGeneratorTests.SetUp;
@@ -1801,6 +1917,9 @@ begin
     'DBLookupComboBoxBAIRRO')).ListSource = Combo.ListSource);
   AssertTrue(FForm.FindComponent('DataSource3') = nil);
 
+  AssertTrue('Redo needs the list source first',
+    Combo.ListSource.ComponentIndex < Combo.ComponentIndex);
+
   { With data: shows the name of the city. }
   List.CreateDataset;
   List.AppendRecord(['1', 'Natal']);
@@ -1841,6 +1960,328 @@ begin
   AssertFalse(FGen.Execute(FModel));
   AssertEquals(Before, Snapshot);
   AssertTrue(Pos('NaoExiste', FGen.Messages.Text) > 0);
+end;
+
+function TGeneratorTests.Compare(const AMark: string): string;
+var
+  I: Integer;
+begin
+  TFEFormDiff.Compare(FForm, FModel);
+  Result := '';
+  for I := 0 to High(FModel.Changes) do
+  begin
+    Result := Result + FModel.Changes[I].Text + '|';
+    if Pos(AMark, FModel.Changes[I].Text) > 0 then
+      FModel.Changes[I].Selected := True;
+  end;
+end;
+
+procedure TGeneratorTests.DiffOfFreshFormIsEmpty;
+const
+  DA: array[0..5] of string = ('TDBEdit', 'TDBMemo', 'TDBCheckBox',
+    'TDBRadioGroup', 'TDBText', 'TDBImage');
+  Std: array[0..5] of string = ('TEdit', 'TMemo', 'TCheckBox', 'TRadioGroup',
+    'TFloatSpinEdit', 'TSpinEdit');
+var
+  Mode: TFEComponentMode;
+  Q: TFEQueryConfig;
+  I: Integer;
+begin
+  for Mode := Low(TFEComponentMode) to High(TFEComponentMode) do
+  begin
+    FModel.Mode := Mode;
+    FModel.ClearQueries;
+    AddDataset('Q', ['A', 'B', 'C', 'D', 'E', 'F']);
+    Q := FModel.GetQuery(0);
+    for I := 0 to 5 do
+    begin
+      if Mode = cmDataAware then
+        Q.Fields[I].ComponentClass := DA[I]
+      else
+        Q.Fields[I].ComponentClass := Std[I];
+      Q.Fields[I].ReadOnly := Odd(I);
+      Q.Fields[I].Source.Decimals := 3;
+    end;
+    FModel.SetQuery(0, Q);
+    AssertEquals('nothing on the form yet', '', Compare);
+    AssertTrue(FGen.Execute(FModel));
+    { The generator leaves the class of the control in the model. }
+    AssertEquals('', Compare);
+  end;
+end;
+
+procedure TGeneratorTests.DiffProperties;
+var
+  Q: TFEQueryConfig;
+  E: TDBEdit;
+  L: TLabel;
+begin
+  AddDataset('Q', ['A', 'B']);
+  AssertTrue(FGen.Execute(FModel));
+  E := TDBEdit(FForm.FindComponent('DBEditA'));
+  L := TLabel(FForm.FindComponent('LabelA'));
+  AssertEquals(30, E.MaxLength);
+
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].LabelCaption := 'Novo';
+  Q.Fields[0].ValidationRule.MaxLength := 80;
+  Q.Fields[0].ReadOnly := True;
+  FModel.SetQuery(0, Q);
+  AssertEquals('Alterar LabelA: texto de "A" para "Novo"|' +
+    'Alterar DBEditA: tamanho máximo de 30 para 80|' +
+    'Alterar DBEditA: somente leitura de não para sim|', Compare);
+
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('nothing selected', 0, FGen.ChangedCount);
+  AssertEquals(30, E.MaxLength);
+  AssertEquals('A', L.Caption);
+
+  Compare('Alterar');
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(3, FGen.ChangedCount);
+  AssertEquals(0, FGen.CreatedCount);
+  AssertEquals(80, E.MaxLength);
+  AssertEquals('Novo', L.Caption);
+  AssertTrue(E.ReadOnly);
+  AssertEquals('', Compare);
+end;
+
+procedure TGeneratorTests.DiffRemovedField;
+var
+  Q: TFEQueryConfig;
+  Other: TDBEdit;
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  AddDataset('R', ['B', 'X']);
+  AssertTrue(FGen.Execute(FModel));
+  Other := TDBEdit(FForm.FindComponent('DBEditB_2'));
+  AssertTrue(Other <> nil);
+
+  { B is gone from Q; C is only not wanted. }
+  Q := FModel.GetQuery(0);
+  Q.Fields[1] := Q.Fields[2];
+  SetLength(Q.Fields, 2);
+  Q.Fields[1].Excluded := True;
+  FModel.SetQuery(0, Q);
+  AssertEquals('Excluir DBEditB e LabelB: Q não tem mais o campo B|', Compare);
+  AssertEquals('not selected', '', TFEFormDiff.Deletions(FModel));
+  AssertTrue(FGen.Execute(FModel));
+  AssertTrue(FForm.FindComponent('DBEditB') <> nil);
+
+  Compare('Excluir');
+  AssertTrue(TFEFormDiff.Deletions(FModel) <> '');
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(1, FGen.ChangedCount);
+  AssertTrue(FForm.FindComponent('DBEditB') = nil);
+  AssertTrue(FForm.FindComponent('LabelB') = nil);
+  AssertTrue(FForm.FindComponent('DBEditC') <> nil);
+  AssertTrue('of the other dataset', FForm.FindComponent('DBEditB_2') = Other);
+  AssertTrue(FForm.FindComponent('LabelB_2') <> nil);
+end;
+
+procedure TGeneratorTests.DiffRemovedStandard;
+var
+  Q: TFEQueryConfig;
+begin
+  FModel.Mode := cmStandard;
+  Container(TEdit, 'EditX', 10, 350, 100, 23);   // of the user
+  AddDataset('Q', ['A', 'B']);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Q/B', FModel.ControlOwners.Values['EditB']);
+  Q := FModel.GetQuery(0);
+  SetLength(Q.Fields, 1);
+  FModel.SetQuery(0, Q);
+  AssertEquals('Excluir EditB e LabelB: Q não tem mais o campo B|', Compare('Excluir'));
+  AssertTrue(FGen.Execute(FModel));
+  AssertTrue(FForm.FindComponent('EditB') = nil);
+  AssertEquals('forgotten', '', FModel.ControlOwners.Values['EditB']);
+  AssertTrue(FForm.FindComponent('EditX') <> nil);
+end;
+
+procedure TGeneratorTests.DiffReplace;
+var
+  Q: TFEQueryConfig;
+  Old: TDBEdit;
+  R: TRect;
+  Box: TDBCheckBox;
+  Memo: TDBMemo;
+  P: TWinControl;
+begin
+  P := Container(TPanel, 'Fundo', 0, 0, 600, 380);
+  FModel.TargetContainer := 'Fundo';
+  AddDataset('Q', ['A', 'B', 'C']);
+  AssertTrue(FGen.Execute(FModel));
+  Old := TDBEdit(FForm.FindComponent('DBEditA'));
+  R   := Old.BoundsRect;
+
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBCheckBox';
+  Q.Fields[0].LabelCaption   := 'Ativo';
+  Q.Fields[1].ComponentClass := 'TDBMemo';
+  FModel.SetQuery(0, Q);
+  AssertEquals('Trocar DBEditA (TDBEdit) por TDBCheckBox e excluir LabelA|' +
+    'Trocar DBEditB (TDBEdit) por TDBMemo|', Compare('Trocar'));
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(2, FGen.ChangedCount);
+  AssertEquals(0, FGen.CreatedCount);
+  Box := TDBCheckBox(FForm.FindComponent('DBCheckBoxA'));
+  AssertTrue(FForm.FindComponent('DBEditA') = nil);
+  AssertTrue(FForm.FindComponent('LabelA') = nil);
+  AssertTrue(Box.Parent = P);
+  AssertEquals(R.Left, Box.Left);
+  AssertEquals(R.Top, Box.Top);
+  AssertEquals('Ativo', Box.Caption);
+  AssertEquals('A', Box.DataField);
+  AssertTrue(Box.DataSource <> nil);
+  AssertEquals('S', Box.ValueChecked);
+  Memo := TDBMemo(FForm.FindComponent('DBMemoB'));
+  AssertTrue('the label follows', TLabel(FForm.FindComponent('LabelB')).FocusControl = Memo);
+  AssertTrue('says that it is low', Pos('DBMemoB', FGen.Messages.Text) > 0);
+  AssertEquals('', Compare);
+end;
+
+procedure TGeneratorTests.DiffReplaceFailureUndoes;
+var
+  Q: TFEQueryConfig;
+  Before: string;
+begin
+  AddDataset('Q', ['A', 'B']);
+  AssertTrue(FGen.Execute(FModel));
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBMemo';
+  Q.Fields[1].ComponentClass := 'TDBMemo';
+  FModel.SetQuery(0, Q);
+  Compare('Trocar');
+  Before := Snapshot;
+  FEditor.Created := 0;
+  FEditor.FailAt  := 2;
+  AssertFalse(FGen.Execute(FModel));
+  AssertEquals(Before, Snapshot);
+  AssertEquals('the choice is not lost', 'TDBMemo',
+    FModel.GetQuery(0).Fields[1].ComponentClass);
+  FEditor.FailAt := 0;
+  AssertTrue('works afterwards', FGen.Execute(FModel));
+  AssertTrue(FForm.FindComponent('DBMemoB') <> nil);
+  AssertTrue(FForm.FindComponent('DBEditB') = nil);
+
+  { A component that is not installed. }
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TNaoExiste';
+  FModel.SetQuery(0, Q);
+  Compare('TNaoExiste');
+  Before := Snapshot;
+  AssertFalse(FGen.Execute(FModel));
+  AssertEquals(Before, Snapshot);
+end;
+
+procedure TGeneratorTests.DiffKeepsSelection;
+var
+  Q: TFEQueryConfig;
+begin
+  AddDataset('Q', ['A', 'B']);
+  AssertTrue(FGen.Execute(FModel));
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].LabelCaption := 'X';
+  Q.Fields[1].LabelCaption := 'Y';
+  FModel.SetQuery(0, Q);
+  Compare('"Y"');
+  Compare;
+  AssertFalse(FModel.Changes[0].Selected);
+  AssertTrue(FModel.Changes[1].Selected);
+  { Another value is another decision. }
+  Q.Fields[1].LabelCaption := 'Z';
+  FModel.SetQuery(0, Q);
+  Compare;
+  AssertFalse(FModel.Changes[1].Selected);
+end;
+
+procedure TGeneratorTests.AdoptsExistingClass;
+var
+  Q: TFEQueryConfig;
+
+  procedure Reenter;
+  begin
+    FModel.RefreshSuggestions;
+    TFEFormDiff.AdoptClasses(FForm, FModel);
+  end;
+
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBMemo';
+  Q.Fields[1].ComponentClass := 'TDBComboBox';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+
+  { The wizard is opened again. }
+  FModel.ClearQueries;
+  AddDataset('Q', ['A', 'B', 'C']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[1].ComponentClass := 'TDBText';   // e.g. from a file
+  Q.Fields[1].UserOverridden := True;
+  FModel.SetQuery(0, Q);
+  Reenter;
+  Q := FModel.GetQuery(0);
+  AssertEquals('TDBMemo', Q.Fields[0].ComponentClass);
+  AssertEquals('TDBEdit', Q.Fields[0].SuggestedClass);
+  AssertEquals('TDBText', Q.Fields[1].ComponentClass);
+  AssertEquals('Trocar DBComboBoxB (TDBComboBox) por TDBText|', Compare);
+
+  { Choosing the suggestion is a choice too, and lasts. }
+  Q.Fields[0].ComponentClass := 'TDBEdit';
+  Q.Fields[0].UserOverridden := False;
+  FModel.SetQuery(0, Q);
+  Reenter;
+  AssertEquals('TDBEdit', FModel.GetQuery(0).Fields[0].ComponentClass);
+  AssertTrue(Pos('Trocar DBMemoA (TDBMemo) por TDBEdit|', Compare) > 0);
+end;
+
+procedure TGeneratorTests.LongLabelsStayInTheirColumn;
+var
+  Q: TFEQueryConfig;
+  I, Size: Integer;
+begin
+  for Size := 0 to 1 do
+  begin
+    if Size = 1 then
+    begin
+      FForm.Font.Size := 14;
+      for I := FForm.ComponentCount - 1 downto 0 do
+        if FForm.Components[I] is TControl then FForm.Components[I].Free;
+      FModel.ClearQueries;
+    end;
+    AddDataset('Q', ['A', 'B', 'C', 'D']);
+    Q := FModel.GetQuery(0);
+    Q.Fields[0].LabelCaption := 'Percentual de desconto concedido ao cliente ' +
+      'na última venda do período';
+    Q.Fields[1].LabelCaption := 'Observação';
+    Q.Fields[2].LabelCaption := StringOfChar('W', 60);
+    FModel.ColumnCount := 3;
+    FModel.SetQuery(0, Q);
+    AssertTrue(FGen.Execute(FModel));
+    CheckNothingCovered;
+    AssertTrue(TLabel(FForm.FindComponent('LabelA')).WordWrap);
+    AssertTrue('a short one is an ordinary label',
+      TLabel(FForm.FindComponent('LabelB')).AutoSize);
+  end;
+end;
+
+procedure TGeneratorTests.LongCheckBoxIsCut;
+var
+  Q: TFEQueryConfig;
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBCheckBox';
+  Q.Fields[0].LabelCaption := 'Cliente autorizado a comprar a prazo sem entrada';
+  Q.Fields[1].ComponentClass := 'TDBCheckBox';
+  Q.Fields[1].LabelCaption := 'Ativo';
+  FModel.ColumnCount := 3;
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  CheckNothingCovered;
+  AssertTrue(Pos('DBCheckBoxA', FGen.Messages.Text) > 0);
+  AssertTrue(Pos('DBCheckBoxB', FGen.Messages.Text) = 0);
 end;
 
 initialization

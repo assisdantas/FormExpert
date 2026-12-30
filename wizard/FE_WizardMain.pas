@@ -47,6 +47,7 @@ type
     procedure BtnNextClick(Sender: TObject);
     procedure BtnBackClick(Sender: TObject);
     procedure BtnCancelClick(Sender: TObject);
+    procedure WizardCloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure SaveCurrentStep;
     procedure UpdateNavButtons;
     function  Accept(const AProblem: string): Boolean;
@@ -76,7 +77,7 @@ uses
   SysUtils, TypInfo, DB, LazFileUtils, Dialogs,
   FormEditingIntf, LazIDEIntf, ProjectIntf, PropEdits, SrcEditorIntf,
   FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_TargetFinder,
-  FE_SuggestionRules;
+  FE_SuggestionRules, FE_FormDiff;
 
 const
   StepTitles: array[1..7] of string = (
@@ -102,6 +103,8 @@ begin
   Constraints.MinHeight := 480;
   Position     := poScreenCenter;
   BorderStyle  := bsSizeable;
+
+  OnCloseQuery := @WizardCloseQuery;
 
   FModel := TFEWizardModel.Create;
   BuildUI;
@@ -149,6 +152,7 @@ begin
   FBtnCancel.SetBounds(16, 9, 100, 30);
   FBtnCancel.Anchors := [akLeft, akTop];
   FBtnCancel.OnClick := @BtnCancelClick;
+  FBtnCancel.Cancel  := True;   // Esc
 
   FBtnBack         := TButton.Create(FNavPanel);
   FBtnBack.Parent  := FNavPanel;
@@ -328,6 +332,7 @@ begin
     2: FStepQuery.LoadFromModel;
     3: begin
          FModel.RefreshSuggestions;
+         TFEFormDiff.AdoptClasses(FFormRoot, FModel);
          FStepFields.Refresh;
        end;
     4: FStepLayout.LoadFromModel;
@@ -337,7 +342,10 @@ begin
          TFETargetFinder.Assign(FFormRoot, FModel);
          FStepPreview.Refresh;
        end;
-    7: FStepConfirm.Refresh;
+    7: begin
+         TFEFormDiff.Compare(FFormRoot, FModel);
+         FStepConfirm.Refresh;
+       end;
   end;
 
   FStep := AStep;
@@ -409,6 +417,10 @@ end;
 
 procedure TFEWizardMain.BtnBackClick(Sender: TObject);
 begin
+  if (FStep = 5) and (FStepValidation.Problem <> '') then
+    if MessageDlg('FormExpert', FStepValidation.Problem + LineEnding + LineEnding +
+         'Voltar mesmo assim? A mudança neste campo será descartada.',
+         mtConfirmation, [mbYes, mbNo], 0, mbNo) <> mrYes then Exit;
   SaveCurrentStep;
   GoToStep(FStep - 1);
 end;
@@ -416,6 +428,14 @@ end;
 procedure TFEWizardMain.BtnCancelClick(Sender: TObject);
 begin
   ModalResult := mrCancel;
+end;
+
+{ Esc is easily pressed by accident. Before step 3 there is nothing to lose. }
+procedure TFEWizardMain.WizardCloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := (ModalResult = mrOK) or (FModel.QueryCount = 0) or
+    (MessageDlg('FormExpert', 'Fechar o FormExpert? O que você configurou será ' +
+      'perdido.', mtConfirmation, [mbYes, mbNo], 0, mbNo) = mrYes);
 end;
 
 procedure TFEWizardMain.RecomputeColumnLayout;
@@ -446,7 +466,11 @@ begin
     Msg  := '';
     if Done then
       Msg := Format('%d campo(s) gerado(s), %d já existente(s) mantido(s).',
-        [Gen.CreatedCount, Gen.ReusedCount]) + LineEnding + LineEnding;
+        [Gen.CreatedCount, Gen.ReusedCount]) + LineEnding;
+    if Gen.ChangedCount > 0 then
+      Msg := Msg + Format('%d alteração(ões) feita(s) em controles existentes.',
+        [Gen.ChangedCount]) + LineEnding;
+    if Done then Msg := Msg + LineEnding;
     Msg := TrimRight(Msg + Gen.Messages.Text);
   finally
     Gen.Free;

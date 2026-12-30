@@ -15,6 +15,7 @@ type
     PanDetail:  TPanel;
     LblDetail:  TLabel;
     ChkRequired: TCheckBox;
+    LblNote:    TLabel;
     LblMinLen:  TLabel;
     SpinMinLen: TSpinEdit;
     LblMaxLen:  TLabel;
@@ -36,6 +37,7 @@ type
     procedure DetailChanged(Sender: TObject);
     procedure LoadRowDetails(ARow: Integer);
     procedure SaveRowDetails(ARow: Integer);
+    procedure ShowNote;
     function  RowToQueryField(ARow: Integer; out QIdx, FIdx: Integer): Boolean;
   public
     constructor Create(AOwner: TComponent); override;
@@ -46,6 +48,8 @@ type
     procedure LoadFromModel;
     procedure SaveToModel;
     function  Validate: Boolean;
+    { What is wrong with the values being edited, or ''. }
+    function  Problem: string;
   end;
 
 const
@@ -121,6 +125,7 @@ begin
   end;
   GridValid.RowCount := Max(Row, 2);
   PanDetail.Enabled  := Row > 1;
+  LblNote.Caption    := '';
 end;
 
 procedure TFEStepValidation.LoadFromModel;
@@ -243,6 +248,30 @@ begin
   finally
     FCurrentRow := Current;
   end;
+  ShowNote;
+end;
+
+procedure TFEStepValidation.ShowNote;
+var
+  QI, FI: Integer;
+  FM: TFEFieldMapping;
+  Error: string;
+begin
+  LblNote.Caption := '';
+  if not RowToQueryField(FCurrentRow, QI, FI) then Exit;
+  FM := FModel.GetQuery(QI).Fields[FI];
+  if ReadRule(FM.ValidationRule, Error) then
+    LblNote.Caption := TFEValidationBuilder.RuleNote(FM, FModel.Mode)
+  else
+    LblNote.Caption := Error;
+end;
+
+function TFEStepValidation.Problem: string;
+var
+  Rule: TFEValidationRule;
+begin
+  Result := '';
+  if FCurrentRow >= 1 then ReadRule(Rule, Result);
 end;
 
 procedure TFEStepValidation.SaveRowDetails(ARow: Integer);
@@ -267,6 +296,7 @@ var
 begin
   if (FCurrentRow >= 1) and ReadRule(Rule, Error) then
     ShowRule(FCurrentRow, Rule);
+  if FCurrentRow >= 1 then ShowNote;
 end;
 
 procedure TFEStepValidation.SaveToModel;

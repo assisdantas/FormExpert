@@ -17,6 +17,8 @@ type
     ColumnCount:             Integer;
     UseScrollBox:            Boolean;
     UsePageControl:          Boolean;
+    { Controls as wide as their content needs, up to the column. }
+    ProportionalWidth:       Boolean;
     GenerateEventStubs:      Boolean;
     GenerateValidation:      Boolean;
     ExportJsonAfterGenerate: Boolean;
@@ -28,6 +30,8 @@ type
     TargetContainer:         string;
     { Filled by TFETargetFinder.Assign. }
     Areas:                   array of TFETargetArea;
+    { Filled by TFEFormDiff.Compare; the user selects what to apply. }
+    Changes:                 TFEFormChanges;
     { The selected area: free part of its container, in 96-dpi pixels. }
     CurrentArea:             Integer;
     TargetLeft:              Integer;
@@ -90,6 +94,7 @@ begin
   ColumnCount             := 2;
   UseScrollBox            := True;
   UsePageControl          := False;
+  ProportionalWidth       := True;
   GenerateEventStubs      := False;
   GenerateValidation      := True;
   ExportJsonAfterGenerate := False;
@@ -214,6 +219,7 @@ begin
   ColumnCount             := ASource.ColumnCount;
   UseScrollBox            := ASource.UseScrollBox;
   UsePageControl          := ASource.UsePageControl;
+  ProportionalWidth       := ASource.ProportionalWidth;
   GenerateEventStubs      := ASource.GenerateEventStubs;
   GenerateValidation      := ASource.GenerateValidation;
   ExportJsonAfterGenerate := ASource.ExportJsonAfterGenerate;

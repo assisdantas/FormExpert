@@ -45,6 +45,17 @@ object FEStepValidation: TFEStepValidation
       Caption = 'Obrigatório'
       TabOrder = 0
     end
+    object LblNote: TLabel
+      Left = 290
+      Top = 30
+      Width = 282
+      Height = 100
+      Anchors = [akLeft, akTop, akRight]
+      AutoSize = False
+      Font.Color = clMaroon
+      ParentFont = False
+      WordWrap = True
+    end
     object LblMinLen: TLabel
       Left = 8
       Top = 60

@@ -20,6 +20,7 @@ type
     GrpOpts:      TGroupBox;
     ChkScrollBox: TCheckBox;
     ChkPageCtrl:  TCheckBox;
+    ChkProportional: TCheckBox;
     LblTarget:    TLabel;
     CmbTarget:    TComboBox;
     LblTargetInfo: TLabel;
@@ -79,6 +80,7 @@ begin
   SpinColumns.Value    := FModel.ColumnCount;
   ChkScrollBox.Checked := FModel.UseScrollBox;
   ChkPageCtrl.Checked  := FModel.UsePageControl;
+  ChkProportional.Checked := FModel.ProportionalWidth;
   { An imported configuration may name a container of another form. }
   CmbTarget.ItemIndex  := Max(FTargets.IndexOf(FModel.TargetContainer), 0);
   LayoutChange(nil);
@@ -96,6 +98,7 @@ begin
   FModel.ColumnCount    := SpinColumns.Value;
   FModel.UseScrollBox   := ChkScrollBox.Checked;
   FModel.UsePageControl := ChkPageCtrl.Checked;
+  FModel.ProportionalWidth := ChkProportional.Checked;
   FModel.TargetContainer := FTargets[Max(CmbTarget.ItemIndex, 0)];
 end;
 

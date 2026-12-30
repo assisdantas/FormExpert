@@ -5,7 +5,7 @@ unit FE_StepConfirm;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls,
+  Classes, SysUtils, Forms, Controls, StdCtrls, CheckLst,
   FE_Types, FE_WizardModel;
 
 type
@@ -13,6 +13,9 @@ type
   TFEStepConfirm = class(TFrame)
     LblTitle:      TLabel;
     MemoSummary:   TMemo;
+    LblChanges:    TLabel;
+    BtnMarkChanges: TButton;
+    ListChanges:   TCheckListBox;
     ChkEventStubs: TCheckBox;
     ChkValidation: TCheckBox;
     ChkExportJson: TCheckBox;
@@ -21,6 +24,8 @@ type
 
     procedure LoadFromModel;
     procedure RebuildSummary;
+    procedure ShowChanges;
+    procedure MarkChangesClick(Sender: TObject);
   public
     { Call once after Create to bind the model. }
     procedure Init(AModel: TFEWizardModel);
@@ -35,11 +40,13 @@ implementation
 {$R *.lfm}
 
 uses
-  StrUtils, Math, LazUTF8, FE_FieldMapper, FE_ValidationBuilder;
+  Dialogs, StrUtils, Math, LazUTF8, FE_FieldMapper, FE_ValidationBuilder,
+  FE_FormDiff;
 
 procedure TFEStepConfirm.Init(AModel: TFEWizardModel);
 begin
   FModel := AModel;
+  BtnMarkChanges.OnClick := @MarkChangesClick;
 end;
 
 procedure TFEStepConfirm.LoadFromModel;
@@ -89,7 +96,8 @@ begin
         IfThen(FModel.LayoutMode = lmTabs, 'Abas', 'Grupos')),
        FModel.ColumnCount,
        IfThen(FModel.UseScrollBox,   'Sim', 'Não'),
-       IfThen(FModel.UsePageControl, 'Sim', 'Não')]));
+       IfThen(FModel.UsePageControl, 'Sim', 'Não')]) +
+       '  |  Largura: ' + IfThen(FModel.ProportionalWidth, 'proporcional', 'fixa'));
     for I := 0 to High(FModel.Areas) do
       if FModel.Areas[I].HasFields then
         SL.Add('Gerar em: ' + FModel.Areas[I].Path);
@@ -128,7 +136,9 @@ begin
            UTF8PadRight(FM.ComponentClass, ClassW),
            UTF8PadRight('"' + FM.LabelCaption + '"', LabelW + 2),
            IfThen(FM.ValidationRule.Required and
-             TFEValidationBuilder.CanValidate(FM), '  [obrigatório]', '') +
+             TFEValidationBuilder.CanValidate(FM),
+             IfThen(TFEValidationBuilder.RuleNote(FM, FModel.Mode) = '',
+               '  [obrigatório]', '  [obrigatório, sem verificação]'), '') +
            IfThen(FM.ReadOnly and (FM.ExistingComponentName = ''),
              '  [somente leitura]', '') +
            OptionsNote(FM) +
@@ -150,19 +160,64 @@ procedure TFEStepConfirm.Refresh;
 begin
   LoadFromModel;
   RebuildSummary;
+  ShowChanges;
+end;
+
+procedure TFEStepConfirm.ShowChanges;
+var
+  I, Bottom: Integer;
+  Any: Boolean;
+begin
+  ListChanges.Clear;
+  for I := 0 to High(FModel.Changes) do
+  begin
+    ListChanges.Items.Add(FModel.Changes[I].Text);
+    ListChanges.Checked[I] := FModel.Changes[I].Selected;
+  end;
+  Any := ListChanges.Count > 0;
+  LblChanges.Visible     := Any;
+  BtnMarkChanges.Visible := Any;
+  ListChanges.Visible    := Any;
+  { Without differences the summary has all the room. }
+  if Any then
+    Bottom := BtnMarkChanges.Top
+  else
+    Bottom := ChkEventStubs.Top;
+  MemoSummary.Height := Bottom - 8 - MemoSummary.Top;
+end;
+
+{ Deletions are marked one by one. }
+procedure TFEStepConfirm.MarkChangesClick(Sender: TObject);
+var
+  I: Integer;
+begin
+  for I := 0 to ListChanges.Count - 1 do
+    if FModel.Changes[I].Kind = ckProperty then
+      ListChanges.Checked[I] := True;
 end;
 
 procedure TFEStepConfirm.SaveToModel;
+var
+  I: Integer;
 begin
+  for I := 0 to Min(ListChanges.Count, Length(FModel.Changes)) - 1 do
+    FModel.Changes[I].Selected := ListChanges.Checked[I];
   FModel.GenerateEventStubs      := ChkEventStubs.Checked;
   FModel.GenerateValidation      := ChkValidation.Checked;
   FModel.ExportJsonAfterGenerate := ChkExportJson.Checked;
 end;
 
 function TFEStepConfirm.Validate: Boolean;
+var
+  Deletions: string;
 begin
   SaveToModel;
-  Result := True;
+  Deletions := TFEFormDiff.Deletions(FModel);
+  Result := (Deletions = '') or
+    (MessageDlg('FormExpert', 'Estes controles serão excluídos do formulário:' +
+      LineEnding + LineEnding + Deletions + LineEnding + 'O que foi ajustado ' +
+      'neles se perde, e os métodos dos eventos ficam na unit. Excluir?',
+      mtConfirmation, [mbYes, mbNo], 0, mbNo) = mrYes);
 end;
 
 end.

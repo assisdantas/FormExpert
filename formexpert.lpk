@@ -110,6 +110,10 @@
         <Filename Value="wizard\FE_RulesDialog.pas"/>
         <UnitName Value="FE_RulesDialog"/>
       </Item>
+      <Item>
+        <Filename Value="model\FE_FormDiff.pas"/>
+        <UnitName Value="FE_FormDiff"/>
+      </Item>
     </Files>
     <RequiredPkgs>
       <Item>

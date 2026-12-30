@@ -20,6 +20,11 @@ type
       the database fills. }
     class function CanValidate(const AMapping: TFEFieldMapping): Boolean;
 
+    { Why the rules of the field are not, or not all, checked by the method; ''
+      if they are. For the user. }
+    class function RuleNote(const AMapping: TFEFieldMapping;
+      AMode: TFEComponentMode): string;
+
     { Whole method, or '' when no field has a rule that can be checked.
       In standard mode the GeneratedName of the fields must be filled. }
     class function BuildMethod(const AFormClass: string;
@@ -53,6 +58,34 @@ class function TFEValidationBuilder.CanValidate(
 begin
   Result := not AMapping.Excluded and not AMapping.ReadOnly and
     (AMapping.FieldKind <> fkAutoInc) and (AMapping.Source.Origin = foData);
+end;
+
+class function TFEValidationBuilder.RuleNote(const AMapping: TFEFieldMapping;
+  AMode: TFEComponentMode): string;
+var
+  HasLimits: Boolean;
+begin
+  Result := '';
+  { The value of the field is checked, whatever the control is. }
+  if AMode = cmDataAware then Exit;
+  with AMapping.ValidationRule do
+  begin
+    HasLimits := HasMin or HasMax or (MinLength > 0) or (MaxLength > 0);
+    if not Required and not HasLimits then Exit;
+    if AnsiMatchText(AMapping.ComponentClass, ['TEdit', 'TMemo', 'TComboBox']) then
+      Exit;
+    if AnsiMatchText(AMapping.ComponentClass, ['TSpinEdit', 'TFloatSpinEdit',
+         'TCheckBox']) then
+    begin
+      if Required then
+        Result := Format('Um %s sempre tem um valor, por isso "Obrigatório" não ' +
+          'gera nenhuma verificação.', [AMapping.ComponentClass]);
+    end
+    else if not AnsiMatchText(AMapping.ComponentClass, ['TDateTimePicker',
+         'TRadioGroup', 'TImage']) then
+      Result := Format('O FormExpert não sabe ler o valor de um %s. As regras ' +
+        'deste campo não entram na função de validação.', [AMapping.ComponentClass]);
+  end;
 end;
 
 class function TFEValidationBuilder.BuildMethod(const AFormClass: string;

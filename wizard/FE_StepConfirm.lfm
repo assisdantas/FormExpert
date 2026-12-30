@@ -30,6 +30,35 @@ object FEStepConfirm: TFEStepConfirm
     TabOrder = 0
     WordWrap = False
   end
+  object LblChanges: TLabel
+    Left = 8
+    Top = 176
+    Width = 440
+    Height = 18
+    Anchors = [akLeft, akRight, akBottom]
+    AutoSize = False
+    Caption = 'Diferenças no que já está no formulário (só muda o que você marcar):'
+    Visible = False
+  end
+  object BtnMarkChanges: TButton
+    Left = 452
+    Top = 170
+    Width = 120
+    Height = 24
+    Anchors = [akRight, akBottom]
+    Caption = 'Marcar alterações'
+    TabOrder = 4
+    Visible = False
+  end
+  object ListChanges: TCheckListBox
+    Left = 8
+    Top = 198
+    Width = 564
+    Height = 102
+    Anchors = [akLeft, akRight, akBottom]
+    TabOrder = 5
+    Visible = False
+  end
   object ChkEventStubs: TCheckBox
     Left = 8
     Top = 308

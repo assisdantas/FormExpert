@@ -507,6 +507,7 @@ begin
   AModel.Areas := nil;
   if not (ARoot is TWinControl) then Exit;
   TFEReuseDetector.Detect(ARoot, AModel);
+  TFELayoutEngine.SetFont(TControlAccess(TControl(ARoot)).Font, RootPPI(ARoot));
 
   Wanted := nil;
   SetLength(Wanted, AModel.QueryCount);

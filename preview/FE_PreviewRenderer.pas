@@ -134,6 +134,7 @@ procedure TFEPreviewRenderer.DrawItem(const AItem: TFELayoutItem;
 var
   FM: TFEFieldMapping;
   R: TRect;
+  Style: TTextStyle;
 begin
   if FCanvas = nil then Exit;
   FM := FModel.GetQuery(AItem.QueryIndex).Fields[AItem.FieldIndex];
@@ -144,7 +145,11 @@ begin
     FCanvas.Brush.Style := bsClear;
     FCanvas.Font.Size   := 8;
     FCanvas.Font.Color  := clBlack;
-    FCanvas.TextRect(R, R.Left, R.Top + 2, FM.LabelCaption);
+    { Breaks lines like the label that is generated. }
+    Style := FCanvas.TextStyle;
+    Style.SingleLine := False;
+    Style.Wordbreak  := True;
+    FCanvas.TextRect(R, R.Left, R.Top + 2, FM.LabelCaption, Style);
   end;
   R := AItem.CtrlRect;
   Types.OffsetRect(R, ADX, ADY);

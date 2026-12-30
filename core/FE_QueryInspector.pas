@@ -278,6 +278,7 @@ begin
     Result.SuggestedClass := ANew.SuggestedClass;
     Result.ComponentClass := ANew.ComponentClass;
     Result.UserOverridden := False;
+    Result.AdoptedFrom    := '';
     Result.EventStubs     := nil;
     Result.HasDecimals    := False;
     Result.CheckValues    := '';

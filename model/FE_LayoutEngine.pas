@@ -9,7 +9,7 @@ unit FE_LayoutEngine;
 interface
 
 uses
-  Types, FE_Types, FE_WizardModel;
+  Types, Graphics, FE_Types, FE_WizardModel;
 
 type
   { One field. Rects are relative to the client area of the owning group. }
@@ -52,6 +52,15 @@ type
     { Check boxes and radio groups show their own caption. }
     class function HasOwnCaption(const AClassName: string): Boolean;
     class function ControlHeight(const AMapping: TFEFieldMapping): Integer;
+    { Not wider than AColumn. }
+    class function ControlWidth(const AMapping: TFEFieldMapping;
+      AProportional: Boolean; AColumn: Integer): Integer;
+
+    { The font of the form, for the two functions below. }
+    class procedure SetFont(AFont: TFont; APPI: Integer);
+    class function TextWidth(const AText: string): Integer;
+    { Height of a label that breaks AText between words at AWidth. }
+    class function LabelHeight(const AText: string; AWidth: Integer): Integer;
 
     { The largest rectangle of ARegion that is clear of AObstacles and at least
       AMinWidth x AMinHeight. }
@@ -83,7 +92,109 @@ const
 implementation
 
 uses
-  SysUtils, StrUtils, Math;
+  SysUtils, StrUtils, Math, LCLType;
+
+var
+  Meter: TBitmap = nil;   // only its canvas is used
+  MeterPPI: Integer = 96;
+
+function MeterCanvas: TCanvas;
+begin
+  if Meter = nil then
+  begin
+    Meter := TBitmap.Create;
+    Meter.SetSize(1, 1);
+  end;
+  Result := Meter.Canvas;
+end;
+
+class procedure TFELayoutEngine.SetFont(AFont: TFont; APPI: Integer);
+begin
+  MeterCanvas.Font.Assign(AFont);
+  MeterPPI := APPI;
+end;
+
+class function TFELayoutEngine.TextWidth(const AText: string): Integer;
+begin
+  Result := MulDiv(MeterCanvas.TextWidth(AText), 96, MeterPPI);
+end;
+
+class function TFELayoutEngine.LabelHeight(const AText: string;
+  AWidth: Integer): Integer;
+var
+  Lines, P: Integer;
+  Rest, Line, Word: string;
+begin
+  Lines := 1;
+  Line  := '';
+  Rest  := Trim(AText);
+  while Rest <> '' do
+  begin
+    P := Pos(' ', Rest);
+    if P = 0 then P := Length(Rest) + 1;
+    Word := Copy(Rest, 1, P - 1);
+    Rest := TrimLeft(Copy(Rest, P, MaxInt));
+    if (Line <> '') and (TextWidth(Line + ' ' + Word) > AWidth) then
+    begin
+      Inc(Lines);
+      Line := Word;
+    end
+    else
+      Line := Line + IfThen(Line <> '', ' ', '') + Word;
+  end;
+  if Lines = 1 then
+    Result := FE_LABEL_H
+  else
+    Result := Max(FE_LABEL_H,
+      Lines * MulDiv(MeterCanvas.TextHeight('Ág'), 96, MeterPPI) + 2);
+end;
+
+class function TFELayoutEngine.ControlWidth(const AMapping: TFEFieldMapping;
+  AProportional: Boolean; AColumn: Integer): Integer;
+const
+  BORDER = 16;   // frame and inner margin of an edit
+
+  { For that many digits or characters; '0' is as wide as a common letter. }
+  function Chars(ACount: Integer): Integer;
+  begin
+    Result := ACount * TextWidth('0000000000') div 10 + BORDER;
+  end;
+
+var
+  Size: Integer;
+begin
+  Result := AMapping.Width;
+  { The caption is part of the control. }
+  if HasOwnCaption(AMapping.ComponentClass) then Exit(AColumn);
+  if Result <= 0 then Result := FE_CTRL_W;
+  { FE_CTRL_W is the untouched default, as in ControlHeight. }
+  if AProportional and (Result = FE_CTRL_W) then
+  begin
+    Result := AColumn;
+    if not AnsiMatchText(AMapping.ComponentClass, ['TMemo', 'TDBMemo', 'TImage',
+         'TDBImage', 'TDBLookupComboBox']) then
+      case AMapping.FieldKind of
+        fkString:
+          begin
+            Size := AMapping.ValidationRule.MaxLength;
+            if Size = 0 then Size := AMapping.Source.MaxLength;
+            if (Size > 0) and (Size < 1000) then
+              Result := Max(Chars(Size), 60);
+          end;
+        fkInteger, fkAutoInc: Result := Chars(11);
+        fkLargeInt:           Result := Chars(20);
+        fkFloat:              Result := Chars(15);
+        fkDate:               Result := Chars(10);
+        fkTime:               Result := Chars(8);
+        fkDateTime:           Result := Chars(19);
+      end;
+    { The button of these classes. }
+    if AnsiMatchText(AMapping.ComponentClass, ['TComboBox', 'TDBComboBox',
+         'TSpinEdit', 'TFloatSpinEdit', 'TDateTimePicker', 'TDBDateTimePicker']) then
+      Inc(Result, 20);
+  end;
+  Result := Min(Result, AColumn);
+end;
 
 class procedure TFELayoutEngine.ComputeColumns(var AMappings: TFEFieldMappings;
   AColumnCount: Integer);
@@ -120,7 +231,14 @@ end;
 class procedure TFELayoutEngine.LayoutGroup(AModel: TFEWizardModel;
   var AGroup: TFELayoutGroup; ATop, AWidth: Integer);
 var
-  Cols, ColW, InnerW, I, Col, X, Y, W, H, RowH, LabelH: Integer;
+  Cols, ColW, InnerW, I, J, Col, X, Y, W, H, RowH, LabelH, OwnH: Integer;
+
+  function Field(AItem: Integer): TFEFieldMapping;
+  begin
+    Result := AModel.GetQuery(AGroup.Items[AItem].QueryIndex)
+      .Fields[AGroup.Items[AItem].FieldIndex];
+  end;
+
 begin
   Cols   := Max(AModel.ColumnCount, 1);
   InnerW := AWidth;
@@ -128,33 +246,33 @@ begin
     Dec(InnerW, 2 * (FE_MARGIN + FE_GROUP_FRAME));
   ColW := Max((InnerW - FE_MARGIN * (Cols + 1)) div Cols, 40);
 
-  Y    := FE_MARGIN;
-  RowH := 0;
+  Y      := FE_MARGIN;
+  RowH   := 0;
+  LabelH := FE_LABEL_H;
   for I := 0 to High(AGroup.Items) do
   begin
     Col := I mod Cols;
-    if (Col = 0) and (I > 0) then
+    if Col = 0 then
     begin
-      Inc(Y, RowH + FE_ROW_GAP);
+      if I > 0 then Inc(Y, RowH + FE_ROW_GAP);
       RowH := 0;
+      { One height for the whole row, so that the controls line up. It is there
+        even without a label, for a check box next to an edit. }
+      LabelH := FE_LABEL_H;
+      for J := I to Min(I + Cols - 1, High(AGroup.Items)) do
+        if AGroup.Items[J].HasLabel then
+          LabelH := Max(LabelH, LabelHeight(Field(J).LabelCaption, ColW));
     end;
     X := FE_MARGIN + Col * (ColW + FE_MARGIN);
-    with AModel.GetQuery(AGroup.Items[I].QueryIndex)
-           .Fields[AGroup.Items[I].FieldIndex] do
-    begin
-      W := Width;
-      if W <= 0 then W := FE_CTRL_W;
-    end;
-    W := Min(W, ColW);
-    H := ControlHeight(AModel.GetQuery(AGroup.Items[I].QueryIndex)
-           .Fields[AGroup.Items[I].FieldIndex]);
+    W := ControlWidth(Field(I), AModel.ProportionalWidth, ColW);
+    H := ControlHeight(Field(I));
+    OwnH := LabelHeight(Field(I).LabelCaption, ColW);
 
-    { The label slot is kept even without a label, so that check boxes line up
-      with the edits next to them. }
-    LabelH := FE_LABEL_H + 2;
-    AGroup.Items[I].LabelRect := Bounds(X, Y, W, FE_LABEL_H);
-    AGroup.Items[I].CtrlRect  := Bounds(X, Y + LabelH, W, H);
-    RowH := Max(RowH, LabelH + H);
+    { The label may be wider than its control, but not than the column. }
+    AGroup.Items[I].LabelRect := Bounds(X, Y + Max(LabelH - OwnH, 0), ColW,
+      Min(OwnH, LabelH));
+    AGroup.Items[I].CtrlRect  := Bounds(X, Y + LabelH + 2, W, H);
+    RowH := Max(RowH, LabelH + 2 + H);
   end;
   Inc(Y, RowH + FE_MARGIN);
 
@@ -357,5 +475,8 @@ begin
     Result.Pages[PI].ContentHeight := Top;
   end;
 end;
+
+finalization
+  Meter.Free;
 
 end.

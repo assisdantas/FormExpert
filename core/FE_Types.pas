@@ -69,6 +69,7 @@ type
     LookupKey:             string;
     LookupDisplay:         string;
     ExistingComponentName: string;  // filled by FE_ReuseDetector
+    AdoptedFrom:           string;  // control ComponentClass was taken from
     Rebinds:               Boolean; // the existing control has lost its binding
     AreaIndex:             Integer; // into TFEWizardModel.Areas; -1 = none
     GeneratedName:         string;  // control on the form; set by the generator
@@ -84,6 +85,23 @@ type
   end;
 
   TFEQueryConfigs = array of TFEQueryConfig;
+
+  TFEChangeKind = (ckProperty, ckReplace, ckDelete);
+
+  { A difference between the form and the fields; see FE_FormDiff. }
+  TFEFormChange = record
+    Kind:        TFEChangeKind;
+    QueryIndex:  Integer;
+    FieldIndex:  Integer;    // -1: the field does not exist any more
+    ControlName: string;
+    LabelName:   string;     // deleted together with the control
+    Prop:        string;     // ckProperty
+    NewValue:    string;     // of Prop or, for ckReplace, the class
+    Text:        string;     // for the user
+    Selected:    Boolean;
+  end;
+
+  TFEFormChanges = array of TFEFormChange;
 
   TFEExistingState = (esOther, esKept, esRebound);
 

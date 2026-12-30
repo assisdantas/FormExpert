@@ -37,6 +37,8 @@ type
     FMessages: TStringList;
     FCreated:  Integer;
     FReused:   Integer;
+    FChanged:  Integer;
+    FUndoOpen: Boolean;      // a later undo action joins the group of this run
 
     function  Scale(AValue: Integer): Integer;
     function  MakeComponent(AParent: TComponent; const AClassName: string;
@@ -51,6 +53,11 @@ type
     procedure RegisterCreated;
     procedure AddUndoSteps;
     procedure SaveControlOwners;
+    function  FindBadReplacements: string;
+    procedure CreateReplacements;
+    procedure ApplyProperties;
+    procedure DeleteOldControls;
+    procedure DeleteComponents(AList: TFPList);
     { Runs AStep; an error is reported and does not stop the generation. }
     procedure TryStep(AStep: TThreadMethod; const AWhat: string);
     procedure GeneratePlan(const APlan: TFELayoutPlan;
@@ -63,6 +70,9 @@ type
       const AMapping: TFEFieldMapping);
     procedure BindControl(ACtrl: TComponent; const AQConf: TFEQueryConfig;
       const AMapping: TFEFieldMapping);
+    { Before the control is created: the designer repeats the creation (Redo) in
+      the same order, and the control needs its list source then. }
+    procedure PrepareLookup(const AMapping: TFEFieldMapping);
     procedure BindLookup(ACtrl: TComponent; const AMapping: TFEFieldMapping);
     procedure AddDataModulesToUses;
     function  FormBuffer: TCodeBuffer;
@@ -88,6 +98,7 @@ type
     property Messages: TStringList read FMessages;   // warnings for the user
     property CreatedCount: Integer read FCreated;    // fields, not components
     property ReusedCount: Integer read FReused;
+    property ChangedCount: Integer read FChanged;    // of AModel.Changes
   end;
 
 implementation
@@ -99,7 +110,7 @@ uses
   FormEditingIntf, LazIDEIntf, PropEdits, ComponentEditors, ComponentReg,
   ProjectIntf,
   FE_FieldMapper, FE_SuggestionRules, FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter,
-  FE_TargetFinder,
+  FE_TargetFinder, FE_FormDiff,
   FE_ValidationBuilder;
 
 const
@@ -251,11 +262,14 @@ function TFEComponentGenerator.Execute(AModel: TFEWizardModel): Boolean;
 var
   Problem: string;
   I: Integer;
+  Before: TFEQueryConfigs;
 begin
   Result   := False;
   FModel   := AModel;
   FCreated := 0;
   FReused  := 0;
+  FChanged := 0;
+  FUndoOpen := False;
   FRebound := nil;
   FAdded.Clear;
   FTopLevel.Clear;
@@ -270,11 +284,22 @@ begin
 
   Problem := FindBadClasses(FRoot, FModel);
   if Problem = '' then
+    Problem := FindBadReplacements;
+  if Problem = '' then
     Problem := FindNoRoom(FRoot, FModel);
   if Problem <> '' then
   begin
     FMessages.Add(Problem);
     Exit;
+  end;
+
+  { What the steps below write into the model must not survive an error. }
+  Before := nil;
+  SetLength(Before, FModel.QueryCount);
+  for I := 0 to High(Before) do
+  begin
+    Before[I]        := FModel.GetQuery(I);
+    Before[I].Fields := Copy(Before[I].Fields);
   end;
 
   try
@@ -287,10 +312,13 @@ begin
         FModel.SelectArea(I);
         GeneratePlan(TFELayoutEngine.BuildPlan(FModel), FModel.Areas[I]);
       end;
+    CreateReplacements;
   except
     on E: Exception do
     begin
       Rollback;
+      for I := 0 to High(Before) do
+        FModel.SetQuery(I, Before[I]);
       FMessages.Clear;
       FMessages.Insert(0, 'Nada foi gerado, e o formulário continua como estava.' +
         LineEnding + 'Motivo: ' + E.Message);
@@ -301,19 +329,21 @@ begin
   { From here on the form is complete. A failure below only costs that step. }
   RegisterCreated;
   if FModel.Mode = cmDataAware then
-    TryStep(@AddDataModulesToUses, 'incluir a unit do DataModule no uses')
-  else
-    TryStep(@SaveControlOwners, 'registrar a origem dos controles no projeto');
+    TryStep(@AddDataModulesToUses, 'incluir a unit do DataModule no uses');
   if FModel.GenerateEventStubs then
     TryStep(@CreateEventStubs, 'criar os eventos');
   { The undo steps store a snapshot, so they come after all properties. }
   TryStep(@AddUndoSteps, 'registrar a geração no Desfazer');
+  TryStep(@ApplyProperties, 'alterar os controles existentes');
+  TryStep(@DeleteOldControls, 'excluir os controles');
+  if FModel.Mode = cmStandard then
+    TryStep(@SaveControlOwners, 'registrar a origem dos controles no projeto');
   if FModel.GenerateValidation then
     TryStep(@CreateValidation, 'gerar a validação');
 
   FDesigner.Modified;
   GlobalDesignHook.RefreshPropertyValues;
-  Result := (FCreated > 0) or (FReused > 0);
+  Result := (FCreated > 0) or (FReused > 0) or (FChanged > 0);
 end;
 
 procedure TFEComponentGenerator.TryStep(AStep: TThreadMethod; const AWhat: string);
@@ -379,6 +409,174 @@ begin
       CompDesigner.AddUndoAction(FRebound[I].Control, uopChange,
         (I = 0) and (FTopLevel.Count = 0), 'DataField', FRebound[I].DataField,
         GetStrProp(FRebound[I].Control, 'DataField'));
+  FUndoOpen := (FTopLevel.Count > 0) or (Length(FRebound) > 0);
+end;
+
+function TFEComponentGenerator.FindBadReplacements: string;
+var
+  I: Integer;
+  CC: TComponentClass;
+begin
+  Result := '';
+  for I := 0 to High(FModel.Changes) do
+    with FModel.Changes[I] do
+      if Selected and (Kind = ckReplace) then
+      begin
+        CC := ResolveComponentClass(NewValue);
+        if (CC = nil) or not CC.InheritsFrom(TControl) then
+          Exit(Format('%s: o componente não está instalado na IDE ou não é visual.',
+            [Text]));
+      end;
+end;
+
+{ The new control takes the place of the old one, which DeleteOldControls
+  removes once nothing can fail any more. }
+procedure TFEComponentGenerator.CreateReplacements;
+var
+  I: Integer;
+  QConf: TFEQueryConfig;
+  FM: TFEFieldMapping;
+  Old, Ctrl: TControl;
+begin
+  for I := 0 to High(FModel.Changes) do
+  begin
+    if not FModel.Changes[I].Selected or (FModel.Changes[I].Kind <> ckReplace) then
+      Continue;
+    Old := TControl(FRoot.FindComponent(FModel.Changes[I].ControlName));
+    if Old = nil then Continue;
+    QConf := FModel.GetQuery(FModel.Changes[I].QueryIndex);
+    FM    := QConf.Fields[FModel.Changes[I].FieldIndex];
+    FM.ComponentClass := FModel.Changes[I].NewValue;
+
+    PrepareLookup(FM);
+    Ctrl := TControl(MakeComponent(Old.Parent, FM.ComponentClass, 0, 0,
+      FE_CTRL_W, TFELayoutEngine.ControlHeight(FM)));
+    if Ctrl.Height > Old.Height + Scale(8) then
+      FMessages.Add(Format('%s ficou no lugar de %s, que é mais baixo. Aumente a ' +
+        'altura se precisar.', [TFEReuseDetector.ControlName(Ctrl.ClassName,
+        FM.FieldName), Old.Name]));
+    Ctrl.Anchors := Old.Anchors;
+    Ctrl.SetBounds(Old.Left, Old.Top, Old.Width, Old.Height);
+    Ctrl.Align := Old.Align;
+    if (Ctrl is TWinControl) and (Old is TWinControl) then
+      TWinControl(Ctrl).TabOrder := TWinControl(Old).TabOrder;
+    Rename(Ctrl, TFEReuseDetector.ControlName(Ctrl.ClassName, FM.FieldName));
+    SetupControl(Ctrl, QConf, FM);
+    if FModel.Mode = cmDataAware then
+    begin
+      BindControl(Ctrl, QConf, FM);
+      BindLookup(Ctrl, FM);
+    end;
+
+    FM.GeneratedName := Ctrl.Name;
+    QConf.Fields[FModel.Changes[I].FieldIndex] := FM;
+    FModel.SetQuery(FModel.Changes[I].QueryIndex, QConf);
+  end;
+end;
+
+procedure TFEComponentGenerator.ApplyProperties;
+var
+  I: Integer;
+  C: TComponent;
+  Old: string;
+begin
+  for I := 0 to High(FModel.Changes) do
+  begin
+    if not FModel.Changes[I].Selected or (FModel.Changes[I].Kind <> ckProperty) then
+      Continue;
+    C := FRoot.FindComponent(FModel.Changes[I].ControlName);
+    if C = nil then Continue;
+    with FModel.Changes[I] do
+    begin
+      if Prop = 'Caption' then
+      begin
+        Old := GetStrProp(C, Prop);
+        SetStrProp(C, Prop, NewValue);
+      end
+      else if Prop = 'ReadOnly' then
+      begin
+        Old := BoolToStr(GetOrdProp(C, Prop) <> 0, True);
+        SetOrdProp(C, Prop, Ord(StrToBool(NewValue)));
+      end
+      else
+      begin
+        Old := IntToStr(GetOrdProp(C, Prop));
+        SetOrdProp(C, Prop, StrToInt(NewValue));
+      end;
+      if FDesigner is TComponentEditorDesigner then
+        TComponentEditorDesigner(FDesigner).AddUndoAction(C, uopChange,
+          not FUndoOpen, Prop, Old, NewValue);
+    end;
+    FUndoOpen := True;
+    Inc(FChanged);
+  end;
+end;
+
+procedure TFEComponentGenerator.DeleteOldControls;
+var
+  Doomed: TFPList;
+  Names: TStringList;
+  I: Integer;
+  C, L: TComponent;
+  FM: TFEFieldMapping;
+begin
+  Doomed := TFPList.Create;
+  Names  := TStringList.Create;
+  try
+    for I := 0 to High(FModel.Changes) do
+      with FModel.Changes[I] do
+      begin
+        if not Selected or not (Kind in [ckDelete, ckReplace]) then Continue;
+        C := FRoot.FindComponent(ControlName);
+        if C = nil then Continue;
+        if Kind = ckReplace then
+        begin
+          FM := FModel.GetQuery(QueryIndex).Fields[FieldIndex];
+          L  := TFEFormDiff.LabelOf(FRoot, C, FM.FieldName);
+          if (L <> nil) and (LabelName = '') and
+             (FRoot.FindComponent(FM.GeneratedName) is TWinControl) then
+            TLabel(L).FocusControl :=
+              TWinControl(FRoot.FindComponent(FM.GeneratedName));
+        end;
+        Doomed.Add(C);
+        L := nil;
+        if LabelName <> '' then L := FRoot.FindComponent(LabelName);
+        if L <> nil then Doomed.Add(L);
+        Names.Add(ControlName);
+      end;
+    if Doomed.Count = 0 then Exit;
+    DeleteComponents(Doomed);
+    for I := 0 to Names.Count - 1 do
+      if FRoot.FindComponent(Names[I]) = nil then
+        Inc(FChanged)
+      else
+        FMessages.Add(Format('%s não foi excluído.', [Names[I]]));
+  finally
+    Names.Free;
+    Doomed.Free;
+  end;
+end;
+
+{ Through the hook: the IDE then also removes the variables from the form class.
+  The undo steps are ours, so that one Undo brings back the whole run. }
+procedure TFEComponentGenerator.DeleteComponents(AList: TFPList);
+var
+  I: Integer;
+  P: TPersistent;
+begin
+  GlobalDesignHook.SelectOnlyThis(FRoot);
+  if FDesigner is TComponentEditorDesigner then
+    for I := 0 to AList.Count - 1 do
+    begin
+      TComponentEditorDesigner(FDesigner).AddUndoAction(TComponent(AList[I]),
+        uopDelete, not FUndoOpen, 'Name', TComponent(AList[I]).Name, '');
+      FUndoOpen := True;
+    end;
+  for I := 0 to AList.Count - 1 do
+  begin
+    P := TComponent(AList[I]);
+    GlobalDesignHook.DeletePersistent(P);
+  end;
 end;
 
 procedure TFEComponentGenerator.SaveControlOwners;
@@ -591,6 +789,7 @@ begin
   QConf := FModel.GetQuery(AItem.QueryIndex);
   FM    := QConf.Fields[AItem.FieldIndex];
 
+  PrepareLookup(FM);
   with AItem.CtrlRect do
     Ctrl := MakeComponent(AParent, FM.ComponentClass, ADX + Left, ADY + Top,
       Right - Left, Bottom - Top);
@@ -601,6 +800,15 @@ begin
     BindControl(Ctrl, QConf, FM);
     BindLookup(Ctrl, FM);
   end;
+  { A check box has one line only. }
+  if (Ctrl is TCustomCheckBox) and (TFELayoutEngine.TextWidth(FM.LabelCaption) +
+       24 > AItem.CtrlRect.Right - AItem.CtrlRect.Left) then
+  begin
+    SetOrdProp(Ctrl, 'AutoSize', Ord(False));
+    TControl(Ctrl).Width := Scale(AItem.CtrlRect.Right - AItem.CtrlRect.Left);
+    FMessages.Add(Format('O texto de %s não cabe na coluna e aparece cortado. ' +
+      'Use menos colunas ou um texto menor.', [Ctrl.Name]));
+  end;
 
   if AItem.HasLabel then
   begin
@@ -609,6 +817,16 @@ begin
         Right - Left, Bottom - Top);
     Rename(Lbl, TFEReuseDetector.ControlName('TLabel', FM.FieldName));
     TLabel(Lbl).Caption := FM.LabelCaption;
+    with AItem.LabelRect do
+      if (Bottom - Top > FE_LABEL_H) or
+         (TFELayoutEngine.TextWidth(FM.LabelCaption) > Right - Left) then
+      begin
+        { It would grow over the next column. }
+        TLabel(Lbl).AutoSize := False;
+        TLabel(Lbl).WordWrap := True;
+        TLabel(Lbl).SetBounds(Scale(ADX + Left), Scale(ADY + Top),
+          Scale(Right - Left), Scale(Bottom - Top));
+      end;
     if Ctrl is TWinControl then
       TLabel(Lbl).FocusControl := TWinControl(Ctrl);
   end;
@@ -717,6 +935,14 @@ begin
   if IsPublishedProp(ACtrl, 'DataField') and
      (GetStrProp(ACtrl, 'DataField') <> AMapping.FieldName) then
     SetStrProp(ACtrl, 'DataField', AMapping.FieldName);
+end;
+
+procedure TFEComponentGenerator.PrepareLookup(const AMapping: TFEFieldMapping);
+begin
+  if (FModel.Mode = cmDataAware) and (AMapping.LookupDataset <> '') and
+     (AMapping.Source.Origin <> foLookup) and
+     SameText(AMapping.ComponentClass, 'TDBLookupComboBox') then
+    DataSourceFor(AMapping.LookupDataset, FModel.QueryCount);
 end;
 
 { A lookup field of the dataset needs nothing: the control asks the field. }
