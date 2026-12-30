@@ -31,6 +31,12 @@ type
     class function ReadFieldMappings(ADataset: TDataSet;
       AMode: TFEComponentMode): TFEFieldMappings;
 
+    { How many field names both have. }
+    class function CommonFields(const A, B: TFEFieldMappings): Integer;
+    { Forgets lists whose dataset is not on this form; an imported configuration
+      or a preset may name one. }
+    class procedure DropMissingLookups(ARoot: TComponent; ADataModules: TFPList;
+      var AFields: TFEFieldMappings);
     { ANew, as just read from the dataset, with the settings and the order of
       AOld. What the user did not change follows the dataset. }
     class function MergeFields(const ANew,
@@ -296,6 +302,37 @@ begin
     if MaxLength > 0 then
       MinLength := Min(MinLength, MaxLength);
   end;
+end;
+
+class function TFEQueryInspector.CommonFields(const A,
+  B: TFEFieldMappings): Integer;
+var
+  I, J: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(A) do
+    for J := 0 to High(B) do
+      if SameText(A[I].FieldName, B[J].FieldName) then
+      begin
+        Inc(Result);
+        Break;
+      end;
+end;
+
+class procedure TFEQueryInspector.DropMissingLookups(ARoot: TComponent;
+  ADataModules: TFPList; var AFields: TFEFieldMappings);
+var
+  I: Integer;
+begin
+  for I := 0 to High(AFields) do
+    with AFields[I] do
+      if (LookupDataset <> '') and
+         not (FindByPath(ARoot, ADataModules, LookupDataset) is TDataSet) then
+      begin
+        LookupDataset := '';
+        LookupKey     := '';
+        LookupDisplay := '';
+      end;
 end;
 
 class function TFEQueryInspector.MergeFields(const ANew,

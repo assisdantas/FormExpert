@@ -10,7 +10,7 @@ uses
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
   FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
   FE_ComponentGenerator, FE_TargetFinder, FE_SuggestionRules,
-  FE_FormDiff;
+  FE_FormDiff, FE_Presets;
 
 type
   { Stands in for the form editor of the IDE; only what the generator calls. }
@@ -63,6 +63,12 @@ type
     procedure JsonOldLimits;
     procedure JsonMissingValidationIsClean;
     procedure JsonInvalid;
+    procedure JsonVersions;
+    procedure JsonProblems;
+    procedure PresetWithFields;
+    procedure PresetWithoutFields;
+    procedure PresetNames;
+    procedure MissingLookupsAreDropped;
     procedure ReuseStandardIgnoresSuffix;
     procedure ReuseDataAwareChecksBinding;
     procedure ValidationDataAware;
@@ -695,6 +701,177 @@ begin
     '{"fieldName":"Y"}]}]}', FModel);
   AssertFalse(FModel.GetQuery(0).Fields[1].ValidationRule.Required);
   AssertEquals(0, FModel.GetQuery(0).Fields[1].ValidationRule.MaxLength);
+end;
+
+procedure TFormExpertTests.JsonVersions;
+const
+  Config = '"queries":[{"fields":[{"fieldName":"X",' +
+    '"validation":{"minValue":0,"maxValue":0}}]}]}';
+var
+  S: string;
+begin
+  { Without a version: the look and the meaning it was saved with. }
+  TFEJsonSerializer.JsonToModel('{' + Config, FModel);
+  AssertFalse(FModel.ProportionalWidth);
+  AssertFalse(FModel.GetQuery(0).Fields[0].ValidationRule.HasMin);
+  TFEJsonSerializer.JsonToModel('{"proportionalWidth":true,' + Config, FModel);
+  AssertTrue(FModel.ProportionalWidth);
+
+  { Now 0/0 is a real limit, and it survives being saved again. }
+  TFEJsonSerializer.JsonToModel('{"version":2,' + Config, FModel);
+  AssertTrue(FModel.GetQuery(0).Fields[0].ValidationRule.HasMin);
+  S := TFEJsonSerializer.ModelToJson(FModel);
+  AssertTrue(Pos('"version" : ' + IntToStr(FE_CONFIG_VERSION), S) > 0);
+  TFEJsonSerializer.JsonToModel(S, FModel);
+  AssertTrue(FModel.GetQuery(0).Fields[0].ValidationRule.HasMax);
+end;
+
+procedure TFormExpertTests.JsonProblems;
+
+  procedure Check(const S, AExpected: string);
+  begin
+    try
+      TFEJsonSerializer.JsonToModel(S, FModel);
+    except
+      on E: EFEJsonError do
+      begin
+        AssertTrue(E.Message, Pos(AExpected, E.Message) > 0);
+        AssertEquals('model kept', 1, FModel.QueryCount);
+        AssertEquals('A', FModel.GetQuery(0).QueryComponentName);
+        Exit;
+      end;
+    end;
+    Fail('accepted: ' + S);
+  end;
+
+  function Fields(const S: string): string;
+  begin
+    Result := '{"queries":[{"fields":[' + S + ']}]}';
+  end;
+
+begin
+  AddQuery('A', 1);
+  Check('{"version":3,"queries":[]}', 'versão mais nova');
+  Check('{"version":0,"queries":[]}', 'versão do formato');
+  Check('{"version":"x","queries":[]}', 'danificado');
+  Check('{"mode":"web","queries":[]}', '"mode"');
+  Check('{"layoutMode":"grid","queries":[]}', '"layoutMode"');
+  Check('{"queries":[5]}', 'danificado');
+  Check(Fields('{"hint":"x"}'), 'não tem nome');
+  Check(Fields('{"fieldName":"X"},{"fieldName":"x"}'), 'repetido');
+  Check(Fields('{"fieldName":"X","validation":{"minValue":5,"maxValue":1}}'),
+    'mínimo é maior');
+end;
+
+{ A folder of its own, below the one of the test program. }
+function PresetFolder: string;
+begin
+  Result := ExtractFilePath(ParamStr(0)) + 'presets_test';
+end;
+
+procedure TFormExpertTests.PresetWithFields;
+var
+  Q: TFEQueryConfig;
+  Other: TFEWizardModel;
+  Names: TStringList;
+begin
+  AddQuery('SQLQuery1', 2);
+  AddQuery('SQLQuery2', 1);
+  Q := FModel.GetQuery(0);
+  Q.TabCaption := 'SQLQuery1';
+  Q.Fields[0].LabelCaption := 'Razão social';
+  FModel.SetQuery(0, Q);
+  Q := FModel.GetQuery(1);
+  Q.TabCaption := 'Endereço';
+  FModel.SetQuery(1, Q);
+  FModel.LayoutMode := lmGroups;
+  FModel.TargetContainer := 'Painel';
+
+  Other := TFEWizardModel.Create;
+  Names := TStringList.Create;
+  try
+    TFEPresets.Save(FModel, PresetFolder, 'Padrão da empresa', True);
+    TFEPresets.List(PresetFolder, Names);
+    AssertEquals('Padrão da empresa', Trim(Names.Text));
+    AssertEquals('model kept', 'SQLQuery1', FModel.GetQuery(0).QueryComponentName);
+
+    Other.TargetContainer := 'Outro';
+    AssertTrue(TFEPresets.Apply(Other, PresetFolder, 'Padrão da empresa'));
+    AssertTrue(Other.LayoutMode = lmGroups);
+    AssertTrue(Other.Imported);
+    AssertEquals('Outro', Other.TargetContainer);
+    AssertEquals(2, Other.QueryCount);
+    AssertEquals('', Other.GetQuery(0).QueryComponentName);
+    AssertEquals('', Other.GetQuery(0).TabCaption);
+    AssertEquals('Endereço', Other.GetQuery(1).TabCaption);
+    AssertEquals('Razão social', Other.GetQuery(0).Fields[0].LabelCaption);
+    AssertEquals(1, TFEQueryInspector.CommonFields(Other.GetQuery(1).Fields,
+      FModel.GetQuery(0).Fields));
+  finally
+    Names.Free;
+    Other.Free;
+    DeleteFile(TFEPresets.FileNameOf(PresetFolder, 'Padrão da empresa'));
+    RemoveDir(PresetFolder);
+  end;
+end;
+
+procedure TFormExpertTests.PresetWithoutFields;
+begin
+  AddQuery('A', 2);
+  FModel.ColumnCount := 4;
+  try
+    TFEPresets.Save(FModel, PresetFolder, 'Opcoes', False);
+    FModel.ColumnCount := 1;
+    AssertFalse(TFEPresets.Apply(FModel, PresetFolder, 'Opcoes'));
+    AssertEquals(4, FModel.ColumnCount);
+    AssertEquals('fields kept', 1, FModel.QueryCount);
+    AssertFalse(FModel.Imported);
+  finally
+    DeleteFile(TFEPresets.FileNameOf(PresetFolder, 'Opcoes'));
+    RemoveDir(PresetFolder);
+  end;
+
+  TFEPresets.ApplyBuiltIn(FModel, 2);
+  AssertTrue(FModel.Mode = cmStandard);
+  AssertFalse(FModel.GenerateValidation);
+  TFEPresets.ApplyBuiltIn(FModel, 1);
+  AssertTrue(FModel.Mode = cmDataAware);
+  AssertTrue(FModel.LayoutMode = lmTabs);
+  AssertEquals(1, FModel.QueryCount);
+end;
+
+procedure TFormExpertTests.PresetNames;
+begin
+  AssertEquals('', TFEPresets.NameProblem('Padrão da empresa 2'));
+  AssertTrue(TFEPresets.NameProblem(' ') <> '');
+  AssertTrue(TFEPresets.NameProblem('..\x') <> '');
+  AssertTrue(TFEPresets.NameProblem('a:b') <> '');
+  AssertTrue(TFEPresets.NameProblem('nul') <> '');
+  AssertTrue(TFEPresets.NameProblem('a.') <> '');
+  AssertTrue(TFEPresets.NameProblem('cadastro SIMPLES') <> '');
+end;
+
+procedure TFormExpertTests.MissingLookupsAreDropped;
+var
+  Root: TComponent;
+  DS: TBufDataset;
+  Fields: TFEFieldMappings;
+begin
+  Root := TComponent.Create(nil);
+  try
+    DS := TBufDataset.Create(Root);
+    DS.Name := 'Cidades';
+    SetLength(Fields, 2);
+    Fields[0].LookupDataset := 'Cidades';
+    Fields[1].LookupDataset := 'Paises';
+    Fields[1].LookupKey     := 'ID';
+    TFEQueryInspector.DropMissingLookups(Root, FModel.DataModules, Fields);
+    AssertEquals('Cidades', Fields[0].LookupDataset);
+    AssertEquals('', Fields[1].LookupDataset);
+    AssertEquals('', Fields[1].LookupKey);
+  finally
+    Root.Free;
+  end;
 end;
 
 procedure TFormExpertTests.JsonInvalid;

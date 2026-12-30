@@ -51,8 +51,17 @@ campo e gera os componentes diretamente no form designer.
   como estava.
 - Preview visual do formulário antes de aplicar as mudanças, com os controles que
   já existem, os campos novos e os que serão ligados de novo.
+- Presets: guarde as opções do wizard com um nome (botão **Salvar preset...** no
+  passo 7) e aplique no passo 1 em qualquer formulário. Se incluir as opções dos
+  campos, elas valem para campos de mesmo nome, seja qual for o dataset. Já vêm
+  três: cadastro simples, cadastro em abas e filtro de pesquisa.
 - Import/export da configuração do wizard como JSON, para reutilizar o mesmo
-  mapeamento em outros formulários.
+  mapeamento em outros formulários. O arquivo tem versão de formato: os antigos
+  são convertidos ao abrir, e um com erro ou de uma versão mais nova é recusado
+  com o motivo.
+
+Os presets ficam na pasta `formexpert_presets`, dentro da pasta de configuração da
+IDE. São arquivos `.json` comuns: para levar um a outra máquina, copie o arquivo.
 
 ## Instalar
 

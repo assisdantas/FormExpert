@@ -93,30 +93,27 @@ var
   Old: array of TFEQueryConfig;
   Used: array of Boolean;
 
-  function FindField(const AQConf: TFEQueryConfig; const AName: string): Integer;
-  begin
-    Result := High(AQConf.Fields);
-    while (Result >= 0) and not SameText(AQConf.Fields[Result].FieldName, AName) do
-      Dec(Result);
-  end;
-
-  { By name; after an import also a config whose dataset is not on this form and
-    that has a field in common. }
+  { By name; after an import also the config whose dataset is not on this form
+    and that has the most fields in common. }
   function FindOld(const ANew: TFEQueryConfig): Integer;
   var
-    K, F: Integer;
+    K, Common, Most: Integer;
   begin
     for K := 0 to High(Old) do
       if SameText(Old[K].QueryComponentName, ANew.QueryComponentName) then
         Exit(K);
+    Result := -1;
+    Most   := 0;
     if FModel.Imported then
       for K := 0 to High(Old) do
         if not Used[K] and
            (ListDatasets.Items.IndexOf(Old[K].QueryComponentName) < 0) then
-          for F := 0 to High(ANew.Fields) do
-            if FindField(Old[K], ANew.Fields[F].FieldName) >= 0 then
-              Exit(K);
-    Result := -1;
+        begin
+          Common := TFEQueryInspector.CommonFields(Old[K].Fields, ANew.Fields);
+          if Common <= Most then Continue;
+          Most   := Common;
+          Result := K;
+        end;
   end;
 
 var
@@ -153,6 +150,7 @@ begin
            '.' + Old[O].QueryComponentName) then
         QConf.TabCaption := Old[O].TabCaption;
       QConf.Fields := TFEQueryInspector.MergeFields(QConf.Fields, Old[O].Fields);
+      TFEQueryInspector.DropMissingLookups(FRoot, FModel.DataModules, QConf.Fields);
     end;
     FModel.AddQuery(QConf);
   end;

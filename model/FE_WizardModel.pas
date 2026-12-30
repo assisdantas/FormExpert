@@ -50,6 +50,7 @@ type
     { Of the user, for every project; see FE_SuggestionRules. }
     Rules:                   TFESuggestionRules;
     RulesFile:               string;
+    PresetFolder:            string;   // see FE_Presets
 
     constructor Create;
     destructor Destroy; override;
@@ -75,6 +76,9 @@ type
     procedure SelectArea(AIndex: Integer);
     { Takes over everything that is part of a saved configuration. }
     procedure AssignConfig(ASource: TFEWizardModel);
+    { The parts of it that do not depend on the form. }
+    procedure AssignOptions(ASource: TFEWizardModel);
+    procedure AssignQueries(ASource: TFEWizardModel);
 
     { Rebuild SuggestedClass for every field when mode changes,
       preserving manual overrides (UserOverridden = True). }
@@ -213,7 +217,13 @@ end;
 
 procedure TFEWizardModel.AssignConfig(ASource: TFEWizardModel);
 begin
-  TargetContainer         := ASource.TargetContainer;
+  TargetContainer := ASource.TargetContainer;
+  AssignOptions(ASource);
+  AssignQueries(ASource);
+end;
+
+procedure TFEWizardModel.AssignOptions(ASource: TFEWizardModel);
+begin
   Mode                    := ASource.Mode;
   LayoutMode              := ASource.LayoutMode;
   ColumnCount             := ASource.ColumnCount;
@@ -223,7 +233,12 @@ begin
   GenerateEventStubs      := ASource.GenerateEventStubs;
   GenerateValidation      := ASource.GenerateValidation;
   ExportJsonAfterGenerate := ASource.ExportJsonAfterGenerate;
-  FQueries                := Copy(ASource.FQueries);
+end;
+
+procedure TFEWizardModel.AssignQueries(ASource: TFEWizardModel);
+begin
+  FQueries := Copy(ASource.FQueries);
+  Imported := True;
 end;
 
 procedure TFEWizardModel.RefreshSuggestions;

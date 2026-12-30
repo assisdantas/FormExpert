@@ -43,18 +43,66 @@ object FEStepMode: TFEStepMode
       TabOrder = 1
     end
   end
+  object GrpPreset: TGroupBox
+    Left = 16
+    Top = 180
+    Width = 540
+    Height = 92
+    Anchors = [akLeft, akTop, akRight]
+    Caption = 'Preset'
+    TabOrder = 1
+    object CmbPreset: TComboBox
+      Left = 12
+      Top = 8
+      Width = 312
+      Height = 23
+      Anchors = [akLeft, akTop, akRight]
+      OnChange = CmbPresetChange
+      Style = csDropDownList
+      TabOrder = 0
+    end
+    object BtnApply: TButton
+      Left = 332
+      Top = 6
+      Width = 92
+      Height = 28
+      Anchors = [akTop, akRight]
+      Caption = 'Aplicar'
+      OnClick = BtnApplyClick
+      TabOrder = 1
+    end
+    object BtnDelete: TButton
+      Left = 430
+      Top = 6
+      Width = 92
+      Height = 28
+      Anchors = [akTop, akRight]
+      Caption = 'Excluir...'
+      OnClick = BtnDeleteClick
+      TabOrder = 2
+    end
+    object LblPreset: TLabel
+      Left = 12
+      Top = 42
+      Width = 510
+      Height = 18
+      Anchors = [akLeft, akTop, akRight]
+      AutoSize = False
+      Caption = 'Preenche as opções do wizard. Para criar um, use "Salvar preset..." no passo 7.'
+    end
+  end
   object BtnImport: TButton
     Left = 16
-    Top = 184
+    Top = 288
     Width = 190
     Height = 28
     Caption = 'Importar configuração...'
     OnClick = BtnImportClick
-    TabOrder = 1
+    TabOrder = 2
   end
   object LblImport: TLabel
     Left = 216
-    Top = 190
+    Top = 294
     Width = 340
     Height = 18
     Caption = 'Reaproveita um arquivo JSON exportado pelo FormExpert.'

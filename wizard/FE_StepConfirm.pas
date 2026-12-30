@@ -19,6 +19,8 @@ type
     ChkEventStubs: TCheckBox;
     ChkValidation: TCheckBox;
     ChkExportJson: TCheckBox;
+    BtnSavePreset: TButton;
+    procedure BtnSavePresetClick(Sender: TObject);
   private
     FModel: TFEWizardModel;
 
@@ -41,7 +43,7 @@ implementation
 
 uses
   Dialogs, StrUtils, Math, LazUTF8, FE_FieldMapper, FE_ValidationBuilder,
-  FE_FormDiff;
+  FE_FormDiff, FE_PresetDialog;
 
 procedure TFEStepConfirm.Init(AModel: TFEWizardModel);
 begin
@@ -205,6 +207,12 @@ begin
   FModel.GenerateEventStubs      := ChkEventStubs.Checked;
   FModel.GenerateValidation      := ChkValidation.Checked;
   FModel.ExportJsonAfterGenerate := ChkExportJson.Checked;
+end;
+
+procedure TFEStepConfirm.BtnSavePresetClick(Sender: TObject);
+begin
+  SaveToModel;
+  TFEPresetDialog.SavePreset(FModel);
 end;
 
 function TFEStepConfirm.Validate: Boolean;

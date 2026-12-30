@@ -111,6 +111,14 @@
         <UnitName Value="FE_RulesDialog"/>
       </Item>
       <Item>
+        <Filename Value="persistence\FE_Presets.pas"/>
+        <UnitName Value="FE_Presets"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_PresetDialog.pas"/>
+        <UnitName Value="FE_PresetDialog"/>
+      </Item>
+      <Item>
         <Filename Value="model\FE_FormDiff.pas"/>
         <UnitName Value="FE_FormDiff"/>
       </Item>

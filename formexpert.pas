@@ -8,10 +8,13 @@ unit formexpert;
 interface
 
 uses
-  formexpert_register, FE_Types, FE_FieldMapper, FE_QueryInspector, FE_ComponentGenerator, FE_TargetFinder, FE_SourceWriter, FE_ValidationBuilder, 
-  FE_WizardModel, FE_LayoutEngine, FE_WizardMain, FE_StepMode, FE_StepQuery, FE_StepFields, FE_StepLayout, 
-  FE_StepValidation, FE_StepPreview, FE_StepConfirm, FE_JsonSerializer, FE_ReuseDetector, FE_PreviewRenderer, 
-  LazarusPackageIntf;
+  formexpert_register, FE_Types, FE_FieldMapper, FE_QueryInspector, 
+  FE_ComponentGenerator, FE_TargetFinder, FE_SourceWriter, 
+  FE_ValidationBuilder, FE_WizardModel, FE_LayoutEngine, FE_WizardMain, 
+  FE_StepMode, FE_StepQuery, FE_StepFields, FE_StepLayout, FE_StepValidation, 
+  FE_StepPreview, FE_StepConfirm, FE_JsonSerializer, FE_ReuseDetector, 
+  FE_PreviewRenderer, FE_SuggestionRules, FE_FieldOptions, FE_RulesDialog, 
+  FE_Presets, FE_PresetDialog, FE_FormDiff, LazarusPackageIntf;
 
 implementation
 

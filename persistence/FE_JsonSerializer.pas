@@ -7,6 +7,12 @@ interface
 uses
   Classes, SysUtils, FE_Types, FE_WizardModel;
 
+const
+  { Raise it when files of this version would be read wrongly by an older
+    FormExpert, and add the step from the previous version to Migrate. New
+    optional keys do not need it. }
+  FE_CONFIG_VERSION = 2;
+
 type
   TFEJsonSerializer = class
   public
@@ -142,6 +148,7 @@ begin
     QArr.Add(SerialiseQuery(AModel.GetQuery(I)));
 
   Root := TJSONObject.Create([
+    'version',                 FE_CONFIG_VERSION,
     'mode',                    IfThen(AModel.Mode = cmDataAware, 'dataAware', 'standard'),
     'layoutMode',              LayoutModeToStr(AModel.LayoutMode),
     'columnCount',             AModel.ColumnCount,
@@ -158,6 +165,103 @@ begin
     Result := Root.FormatJSON;
   finally
     Root.Free;
+  end;
+end;
+
+{ Before the version was written. }
+procedure MigrateFrom1(Root: TJSONObject);
+var
+  Queries, Fields: TJSONArray;
+  Rule: TJSONObject;
+  I, J: Integer;
+begin
+  { The files keep the look they were saved with. }
+  if Root.Find('proportionalWidth') = nil then
+    Root.Add('proportionalWidth', False);
+
+  { Limits were not optional: 0/0 stood for "no limit". }
+  Queries := Root.Arrays['queries'];
+  for I := 0 to Queries.Count - 1 do
+  begin
+    Fields := TJSONArray(Queries.Objects[I].Find('fields', jtArray));
+    if Fields = nil then Continue;
+    for J := 0 to Fields.Count - 1 do
+    begin
+      Rule := TJSONObject(Fields.Objects[J].Find('validation', jtObject));
+      if (Rule = nil) or (Rule.Find('minValue', jtNumber) = nil) or
+         (Rule.Find('maxValue', jtNumber) = nil) or
+         (Rule.Floats['minValue'] <> 0) or (Rule.Floats['maxValue'] <> 0) then
+        Continue;
+      Rule.Delete('minValue');
+      Rule.Delete('maxValue');
+    end;
+  end;
+end;
+
+{ Brings Root to FE_CONFIG_VERSION, one version at a time. }
+procedure Migrate(Root: TJSONObject);
+var
+  Version: Integer;
+begin
+  Version := 1;
+  if Root.Find('version') <> nil then
+    Version := Root.Integers['version'];
+  if Version < 1 then
+    raise EFEJsonError.Create('a versão do formato não é válida');
+  if Version > FE_CONFIG_VERSION then
+    raise EFEJsonError.CreateFmt('ele foi feito por uma versão mais nova do ' +
+      'FormExpert (formato %d; esta lê até o %d). Atualize o FormExpert',
+      [Version, FE_CONFIG_VERSION]);
+  if Version < 2 then MigrateFrom1(Root);
+end;
+
+{ Mistakes that would otherwise only show up as strange results. }
+procedure CheckConfig(Root: TJSONObject);
+
+  procedure CheckOneOf(const AKey: string; const AAllowed: array of string);
+  begin
+    if (Root.Find(AKey) <> nil) and
+       (AnsiIndexStr(Root.Strings[AKey], AAllowed) < 0) then
+      raise EFEJsonError.CreateFmt('"%s" tem um valor desconhecido: %s',
+        [AKey, Root.Strings[AKey]]);
+  end;
+
+var
+  Queries, Fields: TJSONArray;
+  Rule: TJSONObject;
+  Seen: TStringList;
+  Name: string;
+  I, J: Integer;
+begin
+  CheckOneOf('mode', ['dataAware', 'standard']);
+  CheckOneOf('layoutMode', ['columns', 'tabs', 'groups']);
+  Queries := Root.Arrays['queries'];
+  Seen := TStringList.Create;
+  try
+    for I := 0 to Queries.Count - 1 do
+    begin
+      Seen.Clear;
+      Fields := TJSONArray(Queries.Objects[I].Find('fields', jtArray));
+      if Fields = nil then Continue;
+      for J := 0 to Fields.Count - 1 do
+      begin
+        Name := Fields.Objects[J].Get('fieldName', '');
+        if Name = '' then
+          raise EFEJsonError.CreateFmt('o campo %d do dataset %d não tem nome',
+            [J + 1, I + 1]);
+        if Seen.IndexOf(Name) >= 0 then   // ignores case
+          raise EFEJsonError.CreateFmt('o campo %s está repetido', [Name]);
+        Seen.Add(Name);
+        Rule := TJSONObject(Fields.Objects[J].Find('validation', jtObject));
+        if (Rule <> nil) and (Rule.Find('minValue', jtNumber) <> nil) and
+           (Rule.Find('maxValue', jtNumber) <> nil) and
+           (Rule.Floats['minValue'] > Rule.Floats['maxValue']) then
+          raise EFEJsonError.CreateFmt('no campo %s, o valor mínimo é maior que ' +
+            'o máximo', [Name]);
+      end;
+    end;
+  finally
+    Seen.Free;
   end;
 end;
 
@@ -179,8 +283,7 @@ begin
   AModel.TargetContainer         := Root.Get('targetContainer', '');
   AModel.UseScrollBox            := Root.Get('useScrollBox', True);
   AModel.UsePageControl          := Root.Get('usePageControl', False);
-  { Files of older versions keep the look they were saved with. }
-  AModel.ProportionalWidth       := Root.Get('proportionalWidth', False);
+  AModel.ProportionalWidth       := Root.Get('proportionalWidth', True);
   AModel.GenerateEventStubs      := Root.Get('generateEventStubs', False);
   AModel.GenerateValidation      := Root.Get('generateValidation', True);
   AModel.ExportJsonAfterGenerate := Root.Get('exportJsonAfterGenerate', False);
@@ -263,15 +366,6 @@ begin
             FM.ValidationRule.HasMax    := VObj.Find('maxValue', jtNumber) <> nil;
             FM.ValidationRule.MinValue  := VObj.Get('minValue',  0.0);
             FM.ValidationRule.MaxValue  := VObj.Get('maxValue',  0.0);
-            { Files from before the limits were optional stored 0/0 for
-              "no limit". }
-            if (FM.ValidationRule.MinValue = 0) and
-               (FM.ValidationRule.MaxValue = 0) and
-               FM.ValidationRule.HasMin and FM.ValidationRule.HasMax then
-            begin
-              FM.ValidationRule.HasMin := False;
-              FM.ValidationRule.HasMax := False;
-            end;
             FM.ValidationRule.MinLength := VObj.Get('minLength', 0);
             FM.ValidationRule.MaxLength := VObj.Get('maxLength', 0);
           end;
@@ -310,14 +404,17 @@ begin
   Loaded := TFEWizardModel.Create;
   try
     try
+      Migrate(TJSONObject(Data));
+      CheckConfig(TJSONObject(Data));
       ReadConfig(TJSONObject(Data), Loaded);
     except
+      on E: EFEJsonError do
+        raise EFEJsonError.Create('O arquivo não foi importado: ' + E.Message + '.');
       on E: Exception do
         raise EFEJsonError.Create('O arquivo está danificado e não foi importado: ' +
           E.Message);
     end;
     AModel.AssignConfig(Loaded);
-    AModel.Imported := True;
   finally
     Loaded.Free;
     Data.Free;

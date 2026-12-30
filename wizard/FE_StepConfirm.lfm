@@ -86,4 +86,14 @@ object FEStepConfirm: TFEStepConfirm
     Caption = 'Exportar configuração como JSON após gerar'
     TabOrder = 2
   end
+  object BtnSavePreset: TButton
+    Left = 442
+    Top = 362
+    Width = 130
+    Height = 28
+    Anchors = [akRight, akBottom]
+    Caption = 'Salvar preset...'
+    OnClick = BtnSavePresetClick
+    TabOrder = 6
+  end
 end

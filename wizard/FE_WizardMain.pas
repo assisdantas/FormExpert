@@ -243,6 +243,8 @@ begin
     FModel.TargetFormClassName := ARoot.ClassName;
   TFEComponentGenerator.LoadControlOwners(ADesigner, FModel);
   LoadRules;
+  FModel.PresetFolder := AppendPathDelim(LazarusIDE.GetPrimaryConfigPath) +
+    'formexpert_presets';
   { The same list the Object Inspector offers for a DataSet property. }
   if GlobalDesignHook <> nil then
     GlobalDesignHook.GetComponentNames(GetTypeData(TDataSet.ClassInfo),
