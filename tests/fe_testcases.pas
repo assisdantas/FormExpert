@@ -9,7 +9,7 @@ uses
   Forms, DBCtrls, ExtCtrls, ComCtrls, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
   FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
-  FE_ComponentGenerator;
+  FE_ComponentGenerator, FE_TargetFinder;
 
 type
   { Stands in for the form editor of the IDE; only what the generator calls. }
@@ -78,6 +78,10 @@ type
     procedure AddDataset(const AName: string; const AFields: array of string);
     function  Block(AClass: TControlClass; X, Y, W, H: Integer;
       AAlign: TAlign = alNone): TControl;
+    { A named container on AParent, or on the form if nil. }
+    function  Container(AClass: TWinControlClass; const AName: string;
+      X, Y, W, H: Integer; AParent: TWinControl = nil): TWinControl;
+    function  ParentOf(const AControl: string): string;
     function  Snapshot: string;
     procedure CheckNothingCovered;
   protected
@@ -94,6 +98,18 @@ type
     procedure EveryFailureUndoesEverything;
     procedure UnknownClassStopsBefore;
     procedure SecondDatasetGetsItsOwnControls;
+    procedure ContainerFilledPanel;
+    procedure ContainerChosen;
+    procedure ContainerUnknownIsAutomatic;
+    procedure ContainerFullChosenIsRefused;
+    procedure ContainerFullPanelIsLeft;
+    procedure ContainerOfExistingFields;
+    procedure ContainerPagesByCaption;
+    procedure ContainerGroupByCaption;
+    procedure ContainerScrollBox;
+    procedure ContainerFailureUndoesPages;
+    procedure ContainerList;
+    procedure PreviewOfExisting;
   end;
 
 implementation
@@ -346,10 +362,12 @@ begin
   Q.Fields[0].ValidationRule.MaxValue := 10.5;
   FModel.SetQuery(0, Q);
   FModel.LayoutMode := lmGroups;
+  FModel.TargetContainer := 'Painel';
   FModel.GenerateValidation := False;
   Other := TFEWizardModel.Create;
   try
     TFEJsonSerializer.JsonToModel(TFEJsonSerializer.ModelToJson(FModel), Other);
+    AssertEquals('Painel', Other.TargetContainer);
     AssertTrue(Other.LayoutMode = lmGroups);
     AssertFalse(Other.GenerateValidation);
     AssertTrue(Other.Imported);
@@ -800,6 +818,11 @@ begin
   AssertTrue(E.DataSource.DataSet = FDataset);
   E := FForm.FindComponent('DBEditB') as TDBEdit;
   AssertTrue(E.DataSource.DataSet = FDataset);
+  AssertEquals('only the control bound again is reported', 1, FGen.Messages.Count);
+  AssertTrue(Pos('DBEditA foi ligado de novo', FGen.Messages.Text) > 0);
+  { Bound already: nothing to change or to report. }
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(2, FGen.ReusedCount);
   AssertEquals('', FGen.Messages.Text);
 end;
 
@@ -843,7 +866,7 @@ begin
   for I := 0 to 299 do
     Block(TLabel, 7 * (I mod 20), 5 + 24 * (I div 20) + I mod 3, 6, 15);
   T := GetTickCount64;
-  TFEComponentGenerator.MeasureTarget(FForm, FModel);
+  TFETargetFinder.Assign(FForm, FModel);
   AssertTrue(FModel.TargetLeft >= 139);
   AssertTrue('slow', GetTickCount64 - T < 1000);
 end;
@@ -853,7 +876,7 @@ var
   Before: string;
 begin
   AddDataset('Q', ['A']);
-  Block(TPanel, 0, 0, 10, 10, alClient);
+  Block(TMemo, 0, 0, 10, 10, alClient);
   Before := Snapshot;
   AssertFalse(FGen.Execute(FModel));
   AssertTrue(Pos('área livre', FGen.Messages.Text) > 0);
@@ -940,6 +963,260 @@ begin
   Generate('Fornecedores', 0, 3);
   AssertEquals('Fornecedores/NOME', FModel.ControlOwners.Values['EditNOME_2']);
   CheckNothingCovered;
+end;
+
+function TGeneratorTests.Container(AClass: TWinControlClass; const AName: string;
+  X, Y, W, H: Integer; AParent: TWinControl): TWinControl;
+begin
+  Result := TWinControl(Block(AClass, X, Y, W, H));
+  Result.Name := AName;
+  if AParent <> nil then Result.Parent := AParent;
+end;
+
+function TGeneratorTests.ParentOf(const AControl: string): string;
+var
+  C: TComponent;
+begin
+  C := FForm.FindComponent(AControl);
+  if C = nil then Exit('(missing)');
+  Result := (C as TControl).Parent.Name;
+end;
+
+procedure TGeneratorTests.ContainerFilledPanel;
+var
+  Outer, Inner: TWinControl;
+begin
+  AddDataset('Q', ['A', 'B']);
+  Outer := Container(TPanel, 'Fundo', 0, 0, 600, 400);
+  Outer.Align := alClient;
+  Inner := Container(TPanel, 'Dentro', 0, 0, 600, 400, Outer);
+  Inner.Align := alClient;
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Dentro', ParentOf('DBEditA'));
+  AssertEquals('Dentro', ParentOf('LabelB'));
+  AssertEquals('the form is not shown twice', 1, Length(FModel.Areas));
+  AssertEquals('', FGen.Messages.Text);
+end;
+
+procedure TGeneratorTests.ContainerChosen;
+begin
+  AddDataset('Q', ['A']);
+  Container(TPanel, 'Painel', 0, 0, 280, 200);
+  FModel.TargetContainer := 'Painel';
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Painel', ParentOf('DBEditA'));
+
+  FModel.ClearQueries;
+  AddDataset('R', ['X']);
+  FModel.TargetContainer := FE_TARGET_FORM;
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Form1', ParentOf('DBEditX'));
+  CheckNothingCovered;
+end;
+
+procedure TGeneratorTests.ContainerUnknownIsAutomatic;
+begin
+  AddDataset('Q', ['A']);
+  FModel.TargetContainer := 'DeOutroForm';
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Form1', ParentOf('DBEditA'));
+end;
+
+procedure TGeneratorTests.ContainerFullChosenIsRefused;
+var
+  Before: string;
+  P: TWinControl;
+begin
+  AddDataset('Q', ['A']);
+  P := Container(TPanel, 'Painel', 0, 0, 280, 200);
+  Container(TMemo, 'Memo', 0, 0, 280, 200, P).Align := alClient;
+  FModel.TargetContainer := 'Painel';
+  Before := Snapshot;
+  AssertFalse(FGen.Execute(FModel));
+  AssertTrue(Pos('"Painel"', FGen.Messages.Text) > 0);
+  AssertEquals(Before, Snapshot);
+end;
+
+{ The automatic choice takes the free part of the form instead. }
+procedure TGeneratorTests.ContainerFullPanelIsLeft;
+var
+  P: TWinControl;
+  E: TDBEdit;
+begin
+  P := Container(TPanel, 'Painel', 0, 0, 300, 60);
+  E := TDBEdit(Container(TDBEdit, 'DBEditA', 4, 4, 290, 50, P));
+  AssertTrue(E.Parent = P);
+  AddDataset('Q', ['A', 'B', 'C']);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Form1', ParentOf('DBEditB'));
+  AssertEquals(2, FGen.CreatedCount);
+  CheckNothingCovered;
+end;
+
+procedure TGeneratorTests.ContainerOfExistingFields;
+var
+  Pages: TPageControl;
+  Sheet: TTabSheet;
+begin
+  Pages := TPageControl(Container(TPageControl, 'Paginas', 0, 0, 500, 300));
+  Sheet := TTabSheet.Create(FForm);
+  Sheet.PageControl := Pages;
+  Sheet.Name := 'Dados';
+  Container(TDBEdit, 'DBEditA', 8, 28, 160, 23, Sheet);
+  AddDataset('Q', ['A', 'B']);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(1, FGen.CreatedCount);
+  AssertEquals('Dados', ParentOf('DBEditB'));
+  AssertTrue('below the existing field or beside it', not
+    TDBEdit(FForm.FindComponent('DBEditB')).BoundsRect.IntersectsWith(
+    TDBEdit(FForm.FindComponent('DBEditA')).BoundsRect));
+end;
+
+procedure TGeneratorTests.ContainerPagesByCaption;
+var
+  Pages: TPageControl;
+  Sheet: TTabSheet;
+  Q: TFEQueryConfig;
+begin
+  Pages := TPageControl(Container(TPageControl, 'Paginas', 0, 0, 500, 300));
+  Sheet := TTabSheet.Create(FForm);
+  Sheet.PageControl := Pages;
+  Sheet.Name := 'Primeira';
+  Sheet.Caption := 'Endereço';
+  FModel.LayoutMode := lmTabs;
+  FModel.TargetContainer := 'Paginas';
+  AddDataset('Q', ['A', 'B']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].TabName := 'Endereço';
+  Q.Fields[1].TabName := 'Contato';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Primeira', ParentOf('DBEditA'));
+  AssertEquals(2, Pages.PageCount);
+  AssertEquals('Contato', Pages.Pages[1].Caption);
+  AssertEquals(Pages.Pages[1].Name, ParentOf('DBEditB'));
+end;
+
+procedure TGeneratorTests.ContainerGroupByCaption;
+var
+  G: TGroupBox;
+  Q: TFEQueryConfig;
+  I, N: Integer;
+begin
+  G := TGroupBox(Container(TGroupBox, 'Grupo', 0, 0, 400, 180));
+  G.Caption := 'Dados pessoais';
+  FModel.LayoutMode := lmGroups;
+  AddDataset('Q', ['A']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].GroupName := 'Dados pessoais';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Grupo', ParentOf('DBEditA'));
+  N := 0;
+  for I := 0 to FForm.ComponentCount - 1 do
+    if FForm.Components[I] is TGroupBox then Inc(N);
+  AssertEquals('no second group box', 1, N);
+end;
+
+procedure TGeneratorTests.ContainerScrollBox;
+var
+  Box: TWinControl;
+  I: Integer;
+begin
+  Box := Container(TScrollBox, 'Rolagem', 0, 0, 500, 120);
+  Container(TMemo, 'Memo', 0, 0, 300, 100, Box);
+  FModel.UseScrollBox := True;
+  FModel.TargetContainer := 'Rolagem';
+  AddDataset('Q', ['A', 'B', 'C', 'D', 'E', 'F']);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('Rolagem', ParentOf('DBEditF'));
+  AssertTrue(TControl(FForm.FindComponent('DBEditA')).Top >= 100);
+  for I := 0 to FForm.ComponentCount - 1 do
+    AssertTrue('no scroll box inside', (FForm.Components[I] = Box) or
+      not (FForm.Components[I] is TScrollBox));
+  AssertEquals('', FGen.Messages.Text);
+end;
+
+procedure TGeneratorTests.ContainerFailureUndoesPages;
+var
+  Pages: TPageControl;
+  Before: string;
+  N, Total: Integer;
+begin
+  Pages := TPageControl(Container(TPageControl, 'Paginas', 0, 0, 500, 300));
+  FModel.LayoutMode := lmTabs;
+  FModel.TargetContainer := 'Paginas';
+  AddDataset('Q', ['A']);
+  AddDataset('R', ['B']);
+  Before := Snapshot;
+  Total := 0;
+  for N := 1 to 50 do
+  begin
+    FEditor.Created := 0;
+    FEditor.FailAt  := N;
+    if FGen.Execute(FModel) then
+    begin
+      Total := N - 1;
+      Break;
+    end;
+    AssertEquals('failure ' + IntToStr(N), Before, Snapshot);
+    AssertEquals(0, Pages.PageCount);
+  end;
+  AssertEquals('2 TDataSource, 2 controls with labels', 6, Total);
+  AssertEquals(2, Pages.PageCount);
+end;
+
+procedure TGeneratorTests.ContainerList;
+var
+  Names, Captions: TStringList;
+  P: TWinControl;
+begin
+  P := Container(TPanel, 'Painel', 0, 0, 280, 200);
+  TGroupBox(Container(TGroupBox, 'Grupo', 0, 0, 100, 100, P)).Caption := 'Dados';
+  Container(TRadioGroup, 'Opcoes', 300, 0, 100, 100);
+  Block(TButton, 300, 200, 60, 25);
+  Names    := TStringList.Create;
+  Captions := TStringList.Create;
+  try
+    TFETargetFinder.ListContainers(FForm, Names, Captions);
+    AssertEquals('Painel,Grupo', Names.CommaText);
+    AssertEquals('Painel > Dados (Grupo)', Captions[1]);
+  finally
+    Names.Free;
+    Captions.Free;
+  end;
+end;
+
+procedure TGeneratorTests.PreviewOfExisting;
+var
+  P: TWinControl;
+  I, Kept, Rebound, Other: Integer;
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  P := Container(TPanel, 'Painel', 300, 10, 280, 100);
+  Container(TDBEdit, 'DBEditA', 10, 20, 100, 23, P);
+  Container(TButton, 'Botao', 0, 300, 80, 25);
+  TFETargetFinder.Assign(FForm, FModel);
+  AssertEquals(-1, FModel.GetQuery(0).Fields[0].AreaIndex);
+  Kept := 0; Rebound := 0; Other := 0;
+  with FModel.Areas[High(FModel.Areas)] do
+  begin
+    AssertEquals('', Container);
+    AssertEquals(3, Length(Existing));
+    for I := 0 to High(Existing) do
+      case Existing[I].State of
+        esKept:    Inc(Kept);
+        esRebound:
+          begin
+            Inc(Rebound);
+            AssertEquals('relative to the form', 310, Existing[I].Bounds.Left);
+          end;
+        esOther:   Inc(Other);
+      end;
+  end;
+  AssertEquals(0, Kept);
+  AssertEquals(1, Rebound);
+  AssertEquals(2, Other);
 end;
 
 initialization

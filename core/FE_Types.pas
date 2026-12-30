@@ -4,6 +4,9 @@ unit FE_Types;
 
 interface
 
+uses
+  Types;
+
 type
   TFEComponentMode = (cmDataAware, cmStandard);
   TFELayoutMode    = (lmColumns, lmTabs, lmGroups);
@@ -39,6 +42,8 @@ type
     EventStubs:            TStringArray;
     ValidationRule:        TFEValidationRule;
     ExistingComponentName: string;  // filled by FE_ReuseDetector
+    Rebinds:               Boolean; // the existing control has lost its binding
+    AreaIndex:             Integer; // into TFEWizardModel.Areas; -1 = none
     GeneratedName:         string;  // control on the form; set by the generator
   end;
 
@@ -53,6 +58,33 @@ type
 
   TFEQueryConfigs = array of TFEQueryConfig;
 
+  TFEExistingState = (esOther, esKept, esRebound);
+
+  { A control already on the form, for the preview. }
+  TFEExistingBox = record
+    Bounds:      TRect;
+    Text:        string;
+    IsContainer: Boolean;
+    IsLabel:     Boolean;
+    State:       TFEExistingState;   // whether it stands for one of the fields
+  end;
+
+  { A container that receives fields, and its free part. }
+  TFETargetArea = record
+    Container:     string;    // component name; '' = the form itself
+    Path:          string;    // for the user
+    Caption:       string;    // of a group box or page
+    IsPageControl: Boolean;   // the fields go on new pages of it
+    Scrolls:       Boolean;   // a TScrollBox already
+    NoTabs:        Boolean;   // on a page, so no page control inside
+    HasFields:     Boolean;   // False = only shown in the preview
+    HasRoom:       Boolean;
+    Overflow:      Boolean;   // starts below the visible part
+    Left, Top, Width, Height:  Integer;
+    ClientWidth, ClientHeight: Integer;
+    Existing:      array of TFEExistingBox;
+  end;
+
 const
   FE_CTRL_W   = 140;
   FE_CTRL_H   = 22;
@@ -60,6 +92,9 @@ const
   FE_MARGIN   = 8;
   FE_ROW_GAP  = 10;   // vertical space between two rows
   FE_MAX_COLUMNS = 6;
+
+  { TFEWizardModel.TargetContainer for the form itself; not a valid name. }
+  FE_TARGET_FORM = '.';
 
 implementation
 

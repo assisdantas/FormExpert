@@ -32,7 +32,7 @@ type
     FDesigner: TIDesigner;
     FRoot:     TWinControl;
     FAdded:    TFPList;      // every created component, in creation order
-    FTopLevel: TFPList;      // created directly on the root; one undo step each
+    FTopLevel: TFPList;      // created on something that existed; one undo step each
     FRebound:  array of TFEOldBinding;
     FMessages: TStringList;
     FCreated:  Integer;
@@ -50,7 +50,8 @@ type
     procedure SaveControlOwners;
     { Runs AStep; an error is reported and does not stop the generation. }
     procedure TryStep(AStep: TThreadMethod; const AWhat: string);
-    procedure GeneratePlan(const APlan: TFELayoutPlan);
+    procedure GeneratePlan(const APlan: TFELayoutPlan;
+      const AArea: TFETargetArea);
     procedure GeneratePage(const APage: TFELayoutPage; AParent: TWinControl;
       ALeft, ATop, AWidth, AHeight: Integer);
     procedure CreateField(const AItem: TFELayoutItem; AParent: TWinControl;
@@ -67,13 +68,15 @@ type
     constructor Create(ADesigner: TIDesigner);
     destructor Destroy; override;
 
-    { Stores in AModel the free area of ARoot. }
-    class procedure MeasureTarget(ARoot: TComponent; AModel: TFEWizardModel);
     { Fills AModel.ControlOwners from the project. }
     class procedure LoadControlOwners(ADesigner: TIDesigner;
       AModel: TFEWizardModel);
-    { Why the fields of AModel cannot be generated on ARoot, or ''. }
-    class function FindProblem(ARoot: TComponent; AModel: TFEWizardModel): string;
+    { Fields whose component is not installed or not visual, as a message for the
+      user, or ''. }
+    class function FindBadClasses(ARoot: TComponent;
+      AModel: TFEWizardModel): string;
+    { Chooses the containers. Returns why the fields do not fit, or ''. }
+    class function FindNoRoom(ARoot: TComponent; AModel: TFEWizardModel): string;
 
     { Returns False if nothing was done; see Messages. }
     function Execute(AModel: TFEWizardModel): Boolean;
@@ -86,12 +89,13 @@ type
 implementation
 
 uses
-  SysUtils, Types, Math, LCLType, StdCtrls, ExtCtrls, ComCtrls,
+  SysUtils, Math, LCLType, StdCtrls, ExtCtrls, ComCtrls,
   DBCtrls, Spin, DateTimePicker, DBDateTimePicker, DB,
   TypInfo, CodeToolManager,
   FormEditingIntf, LazIDEIntf, PropEdits, ComponentEditors, ComponentReg,
   ProjectIntf,
   FE_FieldMapper, FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter,
+  FE_TargetFinder,
   FE_ValidationBuilder;
 
 const
@@ -101,10 +105,6 @@ const
     TFloatSpinEdit, TDateTimePicker, TDBEdit, TDBMemo, TDBCheckBox,
     TDBComboBox, TDBListBox, TDBText, TDBImage, TDBDateTimePicker,
     TDBRadioGroup, TDBLookupComboBox, TDataSource);
-
-  { An area smaller than this is only used if the whole form is that small. }
-  MIN_CONTENT_W = 240;
-  MIN_CONTENT_H = 160;
 
   CUSTOM_DATA_KEY = 'FormExpert';
 
@@ -123,14 +123,6 @@ begin
     Reg := IDEComponentPalette.FindRegComponent(AClassName);
     if Reg <> nil then Result := Reg.ComponentClass;
   end;
-end;
-
-function RootPPI(ARoot: TComponent): Integer;
-begin
-  Result := 96;
-  if (ARoot is TCustomDesignControl) and
-     (TCustomDesignControl(ARoot).PixelsPerInch > 0) then
-    Result := TCustomDesignControl(ARoot).PixelsPerInch;
 end;
 
 { ---- TFEComponentGenerator ---- }
@@ -152,101 +144,42 @@ begin
   inherited Destroy;
 end;
 
-class procedure TFEComponentGenerator.MeasureTarget(ARoot: TComponent;
-  AModel: TFEWizardModel);
-var
-  I, N, PPI, Below: Integer;
-  Win: TWinControl;
-  C: TControl;
-  Region, Area, R: TRect;
-  Obstacles: array of TRect;
-  Covered, AtBottom: Boolean;
-begin
-  if not (ARoot is TWinControl) then Exit;
-  Win      := TWinControl(ARoot);
-  PPI      := RootPPI(ARoot);
-  Region   := Rect(0, 0, MulDiv(Win.ClientWidth, 96, PPI),
-    MulDiv(Win.ClientHeight, 96, PPI));
-  Covered  := False;
-  AtBottom := False;
-  Below    := 0;
-  N        := 0;
-  Obstacles := nil;
-  SetLength(Obstacles, Win.ControlCount);
-  for I := 0 to Win.ControlCount - 1 do
-  begin
-    C := Win.Controls[I];
-    if C.Owner <> ARoot then Continue;
-    R := Rect(MulDiv(C.Left, 96, PPI), MulDiv(C.Top, 96, PPI),
-      MulDiv(C.Left + C.Width, 96, PPI), MulDiv(C.Top + C.Height, 96, PPI));
-    case C.Align of
-      alClient: Covered := True;
-      alTop:    Region.Top   := Max(Region.Top, R.Bottom);
-      alLeft:   Region.Left  := Max(Region.Left, R.Right);
-      alRight:  Region.Right := Min(Region.Right, R.Left);
-      alBottom:
-        begin
-          Region.Bottom := Min(Region.Bottom, R.Top);
-          AtBottom := True;
-        end;
-    else
-      { The generated fields bring a margin on the left and at the top. }
-      Obstacles[N] := Rect(R.Left - FE_MARGIN, R.Top - FE_MARGIN, R.Right, R.Bottom);
-      Inc(N);
-      Below := Max(Below, R.Bottom);
-    end;
-  end;
-  SetLength(Obstacles, N);
-
-  AModel.HasRoom := not Covered and TFELayoutEngine.FindFreeRect(Region,
-    Obstacles, Max(Min(MIN_CONTENT_W, Region.Right - Region.Left), 1),
-    Max(Min(MIN_CONTENT_H, Region.Bottom - Region.Top), 1), Area);
-  if not AModel.HasRoom and not Covered and not AtBottom and
-     (Region.Right > Region.Left) then
-  begin
-    { Below everything else: outside the visible part, but on top of nothing. }
-    AModel.HasRoom := True;
-    Below := Max(Below, Region.Top);
-    Area  := Rect(Region.Left, Below, Region.Right, Below + MIN_CONTENT_H);
-  end;
-  AModel.TargetLeft   := Area.Left;
-  AModel.TargetTop    := Area.Top;
-  AModel.TargetWidth  := Area.Right - Area.Left;
-  AModel.TargetHeight := Area.Bottom - Area.Top;
-end;
-
-class function TFEComponentGenerator.FindProblem(ARoot: TComponent;
+class function TFEComponentGenerator.FindBadClasses(ARoot: TComponent;
   AModel: TFEWizardModel): string;
 var
   QI, FI: Integer;
   FM: TFEFieldMapping;
   CC: TComponentClass;
-  Bad: string;
-  AnyNew: Boolean;
 begin
   Result := '';
-  MeasureTarget(ARoot, AModel);
   TFEReuseDetector.Detect(ARoot, AModel);
-
-  Bad    := '';
-  AnyNew := False;
   for QI := 0 to AModel.QueryCount - 1 do
     for FI := 0 to High(AModel.GetQuery(QI).Fields) do
     begin
       FM := AModel.GetQuery(QI).Fields[FI];
       if FM.ExistingComponentName <> '' then Continue;
-      AnyNew := True;
       CC := ResolveComponentClass(FM.ComponentClass);
       if (CC = nil) or not CC.InheritsFrom(TControl) then
-        Bad := Bad + LineEnding + Format('  %s: %s',
+        Result := Result + LineEnding + Format('  %s: %s',
           [FM.FieldName, FM.ComponentClass]);
     end;
-  if Bad <> '' then
+  if Result <> '' then
     Result := 'Estes campos usam um componente que não está instalado na IDE ' +
-      'ou não é visual:' + Bad
-  else if AnyNew and not AModel.HasRoom then
-    Result := 'Não há área livre no formulário para os campos novos. Aumente a ' +
-      'altura dele ou mova o que ocupa o espaço, como um painel com Align = alClient.';
+      'ou não é visual:' + Result;
+end;
+
+class function TFEComponentGenerator.FindNoRoom(ARoot: TComponent;
+  AModel: TFEWizardModel): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  TFETargetFinder.Assign(ARoot, AModel);
+  for I := 0 to High(AModel.Areas) do
+    if AModel.Areas[I].HasFields and not AModel.Areas[I].HasRoom then
+      Exit(Format('Não há área livre para os campos novos em "%s". Aumente a ' +
+        'altura dele, mova o que ocupa o espaço ou escolha outro lugar no passo 4.',
+        [AModel.Areas[I].Path]));
 end;
 
 { The project file of the form, or nil. }
@@ -270,7 +203,7 @@ end;
 
 function TFEComponentGenerator.Scale(AValue: Integer): Integer;
 begin
-  Result := MulDiv(AValue, RootPPI(FRoot), 96);
+  Result := MulDiv(AValue, TFETargetFinder.RootPPI(FRoot), 96);
 end;
 
 function TFEComponentGenerator.MakeComponent(AParent: TComponent;
@@ -287,7 +220,7 @@ begin
   if Result = nil then
     raise Exception.CreateFmt('A IDE não conseguiu criar um %s.', [AClassName]);
   FAdded.Add(Result);
-  if AParent = FRoot then FTopLevel.Add(Result);
+  if FAdded.IndexOf(AParent) < 0 then FTopLevel.Add(Result);
 end;
 
 procedure TFEComponentGenerator.Rename(AComp: TComponent; const ABaseName: string);
@@ -312,6 +245,7 @@ end;
 function TFEComponentGenerator.Execute(AModel: TFEWizardModel): Boolean;
 var
   Problem: string;
+  I: Integer;
 begin
   Result   := False;
   FModel   := AModel;
@@ -329,7 +263,9 @@ begin
   end;
   FRoot := TWinControl(FDesigner.LookupRoot);
 
-  Problem := FindProblem(FRoot, FModel);
+  Problem := FindBadClasses(FRoot, FModel);
+  if Problem = '' then
+    Problem := FindNoRoom(FRoot, FModel);
   if Problem <> '' then
   begin
     FMessages.Add(Problem);
@@ -340,11 +276,17 @@ begin
     if FModel.Mode = cmDataAware then
       PrepareDataSources;
     RebindReused;
-    GeneratePlan(TFELayoutEngine.BuildPlan(FModel));
+    for I := 0 to High(FModel.Areas) do
+      if FModel.Areas[I].HasFields then
+      begin
+        FModel.SelectArea(I);
+        GeneratePlan(TFELayoutEngine.BuildPlan(FModel), FModel.Areas[I]);
+      end;
   except
     on E: Exception do
     begin
       Rollback;
+      FMessages.Clear;
       FMessages.Insert(0, 'Nada foi gerado, e o formulário continua como estava.' +
         LineEnding + 'Motivo: ' + E.Message);
       Exit;
@@ -425,6 +367,13 @@ begin
   for I := 0 to FTopLevel.Count - 1 do
     CompDesigner.AddUndoAction(TComponent(FTopLevel[I]), uopAdd, I = 0,
       'Name', '', TComponent(FTopLevel[I]).Name);
+  { The designer can only undo simple properties. Without its DataField a control
+    is unbound again; the DataSource goes away with the created one. }
+  for I := 0 to High(FRebound) do
+    if FRebound[I].DataField <> GetStrProp(FRebound[I].Control, 'DataField') then
+      CompDesigner.AddUndoAction(FRebound[I].Control, uopChange,
+        (I = 0) and (FTopLevel.Count = 0), 'DataField', FRebound[I].DataField,
+        GetStrProp(FRebound[I].Control, 'DataField'));
 end;
 
 procedure TFEComponentGenerator.SaveControlOwners;
@@ -484,8 +433,7 @@ begin
           SmallInt(LongRec(DatasetComp.DesignInfo).Hi))
       else
         DSComp.DesignInfo := LeftTopToDesignInfo(
-          Scale(FModel.TargetLeft + FE_MARGIN + QI * 56),
-          Scale(FModel.TargetTop + FE_MARGIN));
+          Scale(FE_MARGIN + QI * 56), Scale(FE_MARGIN));
       TDataSource(DSComp).DataSet := TDataSet(DatasetComp);
       QConf.DataSourceName := DSComp.Name;
     end;
@@ -511,13 +459,15 @@ begin
       QConf.Fields[FI].GeneratedName := Ctrl.Name;
       { The rules must be checked against what is really on the form. }
       QConf.Fields[FI].ComponentClass := Ctrl.ClassName;
-      if FModel.Mode = cmDataAware then
+      if QConf.Fields[FI].Rebinds then
       begin
         SetLength(FRebound, Length(FRebound) + 1);
         FRebound[High(FRebound)].Control    := Ctrl;
         FRebound[High(FRebound)].DataSource := GetObjectProp(Ctrl, 'DataSource');
         FRebound[High(FRebound)].DataField  := GetStrProp(Ctrl, 'DataField');
         BindControl(Ctrl, QConf, QConf.Fields[FI]);
+        FMessages.Add(Format('%s foi ligado de novo ao campo %s de %s.',
+          [Ctrl.Name, QConf.Fields[FI].FieldName, QConf.QueryComponentName]));
       end;
       Inc(FReused);
     end;
@@ -525,41 +475,56 @@ begin
   end;
 end;
 
-procedure TFEComponentGenerator.GeneratePlan(const APlan: TFELayoutPlan);
+procedure TFEComponentGenerator.GeneratePlan(const APlan: TFELayoutPlan;
+  const AArea: TFETargetArea);
 
-  procedure WarnIfTooHigh(AHeight: Integer; AScrolls: Boolean);
+  procedure WarnIfTooHigh(AHeight: Integer);
   begin
-    if ((AHeight > FModel.TargetHeight) and not AScrolls) or
-       (FModel.TargetTop + FModel.TargetHeight >
-        MulDiv(FRoot.ClientHeight, 96, RootPPI(FRoot))) then
-      FMessages.Add('Os campos não couberam na área livre do formulário. ' +
-        'Aumente o formulário e confira as posições.');
+    if not AArea.Scrolls and (AArea.Overflow or (AHeight > AArea.Height)) then
+      FMessages.Add(Format('Os campos não couberam na área livre de "%s". ' +
+        'Aumente a altura dele e confira as posições.', [AArea.Path]));
   end;
 
 var
+  Parent: TWinControl;
   PageCtrl: TPageControl;
   Sheet: TTabSheet;
   I, W, H: Integer;
 begin
-  if Length(APlan.Pages) = 0 then Exit;   // everything already on the form
+  if Length(APlan.Pages) = 0 then Exit;
+  Parent := TFETargetFinder.ContainerOf(FRoot, AArea);
 
   if not APlan.UseTabs then
   begin
-    WarnIfTooHigh(APlan.Pages[0].ContentHeight, APlan.Pages[0].UseScrollBox);
-    GeneratePage(APlan.Pages[0], FRoot, FModel.TargetLeft, FModel.TargetTop,
-      FModel.TargetWidth, FModel.TargetHeight);
+    if APlan.Pages[0].UseScrollBox then
+      WarnIfTooHigh(0)
+    else
+      WarnIfTooHigh(APlan.Pages[0].ContentHeight);
+    GeneratePage(APlan.Pages[0], Parent, AArea.Left, AArea.Top,
+      AArea.Width, AArea.Height);
     Exit;
   end;
 
-  W := FModel.TargetWidth  - 2 * FE_MARGIN;
-  H := FModel.TargetHeight - 2 * FE_MARGIN;
-  for I := 0 to High(APlan.Pages) do
-    if not APlan.Pages[I].UseScrollBox then
-      H := Max(H, APlan.Pages[I].ContentHeight + FE_TAB_HEADER_H);
-
-  PageCtrl := TPageControl(MakeComponent(FRoot, 'TPageControl',
-    FModel.TargetLeft + FE_MARGIN, FModel.TargetTop + FE_MARGIN, W, H));
-  WarnIfTooHigh(H + 2 * FE_MARGIN, False);
+  W := AArea.Width;
+  H := AArea.Height;
+  if AArea.IsPageControl then
+  begin
+    PageCtrl := TPageControl(Parent);
+    for I := 0 to High(APlan.Pages) do
+      if not APlan.Pages[I].UseScrollBox then
+        WarnIfTooHigh(APlan.Pages[I].ContentHeight + FE_TAB_HEADER_H);
+  end
+  else
+  begin
+    Dec(W, 2 * FE_MARGIN);
+    Dec(H, 2 * FE_MARGIN);
+    for I := 0 to High(APlan.Pages) do
+      if not APlan.Pages[I].UseScrollBox then
+        H := Max(H, APlan.Pages[I].ContentHeight + FE_TAB_HEADER_H);
+    PageCtrl := TPageControl(MakeComponent(Parent, 'TPageControl',
+      AArea.Left + FE_MARGIN, AArea.Top + FE_MARGIN, W, H));
+    WarnIfTooHigh(H + 2 * FE_MARGIN);
+  end;
 
   for I := 0 to High(APlan.Pages) do
   begin
@@ -567,13 +532,14 @@ begin
       page as the component editor of the IDE does. }
     TCustomTabControl(PageCtrl).Pages.Add(APlan.Pages[I].Caption);
     Sheet := PageCtrl.Pages[PageCtrl.PageCount - 1];
+    if FAdded.IndexOf(PageCtrl) < 0 then FTopLevel.Add(Sheet);
     FAdded.Add(Sheet);
     Sheet.Name    := FormEditingHook.CreateUniqueComponentName(Sheet);
     Sheet.Caption := APlan.Pages[I].Caption;
     GeneratePage(APlan.Pages[I], Sheet, 0, 0, W - FE_TAB_FRAME_W,
       H - FE_TAB_HEADER_H);
   end;
-  PageCtrl.PageIndex := 0;
+  if not AArea.IsPageControl then PageCtrl.PageIndex := 0;
 end;
 
 procedure TFEComponentGenerator.GeneratePage(const APage: TFELayoutPage;
@@ -586,7 +552,8 @@ begin
   begin
     Box := TWinControl(MakeComponent(AParent, 'TScrollBox', ALeft, ATop,
       AWidth, AHeight));
-    if AParent <> FRoot then Box.Align := alClient;
+    if (AParent is TTabSheet) and (FAdded.IndexOf(AParent) >= 0) then
+      Box.Align := alClient;
     AParent := Box;
     ALeft   := 0;
     ATop    := 0;

@@ -147,6 +147,7 @@ begin
     'mode',                    IfThen(AModel.Mode = cmDataAware, 'dataAware', 'standard'),
     'layoutMode',              LayoutModeToStr(AModel.LayoutMode),
     'columnCount',             AModel.ColumnCount,
+    'targetContainer',         AModel.TargetContainer,
     'useScrollBox',            AModel.UseScrollBox,
     'usePageControl',          AModel.UsePageControl,
     'generateEventStubs',      AModel.GenerateEventStubs,
@@ -176,6 +177,7 @@ begin
   AModel.LayoutMode              := StrToLayoutMode(Root.Get('layoutMode', 'columns'));
   AModel.ColumnCount             := 
     EnsureRange(Root.Get('columnCount', 2), 1, FE_MAX_COLUMNS);
+  AModel.TargetContainer         := Root.Get('targetContainer', '');
   AModel.UseScrollBox            := Root.Get('useScrollBox', True);
   AModel.UsePageControl          := Root.Get('usePageControl', False);
   AModel.GenerateEventStubs      := Root.Get('generateEventStubs', False);
@@ -212,6 +214,8 @@ begin
           FM.Height                := FObj.Get('height', FE_CTRL_H);
           FM.ExistingComponentName := '';
           FM.GeneratedName         := '';
+          FM.Rebinds               := False;
+          FM.AreaIndex             := 0;
 
           StArr := TJSONArray(FObj.Find('eventStubs', jtArray));
           if StArr <> nil then

@@ -153,7 +153,10 @@ begin
         for FI := 0 to High(QConf.Fields) do
         begin
           if Level = Low(TMatchLevel) then
-            QConf.Fields[FI].ExistingComponentName := ''
+          begin
+            QConf.Fields[FI].ExistingComponentName := '';
+            QConf.Fields[FI].Rebinds := False;
+          end
           else if QConf.Fields[FI].ExistingComponentName <> '' then
             Continue;
           for CI := 0 to ARoot.ComponentCount - 1 do
@@ -165,6 +168,8 @@ begin
             if Matches(C, QConf, QConf.Fields[FI], Level) then
             begin
               QConf.Fields[FI].ExistingComponentName := C.Name;
+              QConf.Fields[FI].Rebinds := (AModel.Mode = cmDataAware) and
+                (Level <> mlOwned);
               Claimed.Add(C);
               Break;
             end;

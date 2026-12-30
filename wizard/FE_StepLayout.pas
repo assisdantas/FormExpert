@@ -20,13 +20,19 @@ type
     GrpOpts:      TGroupBox;
     ChkScrollBox: TCheckBox;
     ChkPageCtrl:  TCheckBox;
+    LblTarget:    TLabel;
+    CmbTarget:    TComboBox;
+    LblTargetInfo: TLabel;
   private
     FModel: TFEWizardModel;
+    FTargets: TStringList;    // TargetContainer of every item of CmbTarget
 
     procedure LayoutChange(Sender: TObject);
   public
-    { Call once after Create to bind the model. }
-    procedure Init(AModel: TFEWizardModel);
+    destructor Destroy; override;
+
+    { Call once after Create to bind the model and list the containers. }
+    procedure Init(AModel: TFEWizardModel; AFormRoot: TComponent);
     procedure LoadFromModel;
     procedure SaveToModel;
     function  Validate: Boolean;
@@ -36,9 +42,24 @@ implementation
 
 {$R *.lfm}
 
-procedure TFEStepLayout.Init(AModel: TFEWizardModel);
+uses
+  Math, FE_TargetFinder;
+
+destructor TFEStepLayout.Destroy;
 begin
-  FModel := AModel;
+  FTargets.Free;
+  inherited Destroy;
+end;
+
+procedure TFEStepLayout.Init(AModel: TFEWizardModel; AFormRoot: TComponent);
+begin
+  FModel   := AModel;
+  FTargets := TStringList.Create;
+  TFETargetFinder.ListContainers(AFormRoot, FTargets, CmbTarget.Items);
+  FTargets.Insert(0, '');
+  FTargets.Insert(1, FE_TARGET_FORM);
+  CmbTarget.Items.Insert(0, 'Automático');
+  CmbTarget.Items.Insert(1, 'Formulário');
   RadTabs.OnChange := @LayoutChange;
   LoadFromModel;
 end;
@@ -58,6 +79,8 @@ begin
   SpinColumns.Value    := FModel.ColumnCount;
   ChkScrollBox.Checked := FModel.UseScrollBox;
   ChkPageCtrl.Checked  := FModel.UsePageControl;
+  { An imported configuration may name a container of another form. }
+  CmbTarget.ItemIndex  := Max(FTargets.IndexOf(FModel.TargetContainer), 0);
   LayoutChange(nil);
 end;
 
@@ -73,6 +96,7 @@ begin
   FModel.ColumnCount    := SpinColumns.Value;
   FModel.UseScrollBox   := ChkScrollBox.Checked;
   FModel.UsePageControl := ChkPageCtrl.Checked;
+  FModel.TargetContainer := FTargets[Max(CmbTarget.ItemIndex, 0)];
 end;
 
 function TFEStepLayout.Validate: Boolean;

@@ -6,9 +6,9 @@ object FEStepPreview: TFEStepPreview
   object LblTitle: TLabel
     Left = 8
     Top = 6
-    Width = 300
+    Width = 560
     Height = 18
-    Caption = 'Pré-visualização do formulário gerado:'
+    Caption = 'Pré-visualização do formulário:'
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clWindowText
     Font.Height = -13

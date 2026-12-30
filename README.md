@@ -25,11 +25,15 @@ campo e gera os componentes diretamente no form designer.
   vínculo `DataSource`/`DataField`). Os controles comuns não têm esse vínculo; o
   dataset e o campo de cada um ficam registrados no arquivo do projeto (`.lpi`).
   Sem registro, vale o nome gerado, ex.: `EditNOME`.
-- Os campos são colocados na maior área livre do formulário, sem cobrir painéis
+- Escolha de onde gerar: formulário, painel, aba, grupo ou `TScrollBox`. No modo
+  automático, campos novos entram junto dos que o dataset já tem, e abas e
+  grupos existentes com o mesmo título são aproveitados.
+- Os campos são colocados na maior área livre desse lugar, sem cobrir painéis
   nem controles existentes.
 - Se a criação de um componente falhar, tudo é desfeito e o formulário continua
   como estava.
-- Preview visual do formulário antes de aplicar as mudanças.
+- Preview visual do formulário antes de aplicar as mudanças, com os controles que
+  já existem, os campos novos e os que serão ligados de novo.
 - Import/export da configuração do wizard como JSON, para reutilizar o mesmo
   mapeamento em outros formulários.
 

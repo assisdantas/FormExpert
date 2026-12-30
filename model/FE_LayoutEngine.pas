@@ -59,8 +59,15 @@ type
       const AObstacles: array of TRect; AMinWidth, AMinHeight: Integer;
       out AFree: TRect): Boolean;
 
-    { Fields with ExistingComponentName <> '' are already on the form and are
-      left out of the plan. }
+    { Whether the options ask for tabs, and on which one a field goes. }
+    class function WantsTabs(AModel: TFEWizardModel): Boolean;
+    class function TabKey(AModel: TFEWizardModel; const AQConf: TFEQueryConfig;
+      const AMapping: TFEFieldMapping): string;
+    { Height the fields of an area take, without scrolling. Selects the area. }
+    class function NeededHeight(AModel: TFEWizardModel; AArea: Integer): Integer;
+
+    { Plans the fields of the selected area. Fields with
+      ExistingComponentName <> '' are already on the form and are left out. }
     class function BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
   end;
 
@@ -203,12 +210,51 @@ begin
   Result := Best > 0;
 end;
 
+class function TFELayoutEngine.WantsTabs(AModel: TFEWizardModel): Boolean;
+begin
+  Result := (AModel.LayoutMode = lmTabs) or
+    (AModel.UsePageControl and (AModel.QueryCount > 1));
+end;
+
+class function TFELayoutEngine.TabKey(AModel: TFEWizardModel;
+  const AQConf: TFEQueryConfig; const AMapping: TFEFieldMapping): string;
+begin
+  if (AModel.LayoutMode = lmTabs) and (Trim(AMapping.TabName) <> '') then
+    Result := Trim(AMapping.TabName)
+  else
+    Result := IfThen(AQConf.TabCaption <> '', AQConf.TabCaption,
+      AQConf.QueryComponentName);
+end;
+
+class function TFELayoutEngine.NeededHeight(AModel: TFEWizardModel;
+  AArea: Integer): Integer;
+var
+  Plan: TFELayoutPlan;
+  I: Integer;
+  Scroll: Boolean;
+begin
+  AModel.SelectArea(AArea);
+  Scroll := AModel.UseScrollBox;
+  AModel.UseScrollBox := False;
+  try
+    Plan := BuildPlan(AModel);
+  finally
+    AModel.UseScrollBox := Scroll;
+  end;
+  Result := 0;
+  for I := 0 to High(Plan.Pages) do
+    Result := Max(Result, Plan.Pages[I].ContentHeight);
+  if Plan.UseTabs then
+    Inc(Result, FE_TAB_HEADER_H + 2 * FE_MARGIN);
+end;
+
 class function TFELayoutEngine.BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
 var
   QI, FI, PI, GI, N, Top, PageW, PageH: Integer;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
-  PageKey, GroupKey, LastQuery: string;
+  PageKey, GroupKey: string;
+  Area: TFETargetArea;
 
   function FindPage(const ACaption: string): Integer;
   begin
@@ -239,29 +285,29 @@ var
 
 begin
   Result.Pages   := nil;
-  Result.UseTabs := (AModel.LayoutMode = lmTabs) or
-    (AModel.UsePageControl and (AModel.QueryCount > 1));
+  Area := Default(TFETargetArea);
+  if AModel.CurrentArea <= High(AModel.Areas) then
+    Area := AModel.Areas[AModel.CurrentArea];
+  Result.UseTabs := Area.IsPageControl or (WantsTabs(AModel) and not Area.NoTabs);
 
   for QI := 0 to AModel.QueryCount - 1 do
   begin
-    QConf     := AModel.GetQuery(QI);
-    LastQuery := IfThen(QConf.TabCaption <> '', QConf.TabCaption,
-      QConf.QueryComponentName);
+    QConf := AModel.GetQuery(QI);
     for FI := 0 to High(QConf.Fields) do
     begin
       FM := QConf.Fields[FI];
-      if FM.ExistingComponentName <> '' then Continue;
+      if (FM.ExistingComponentName <> '') or
+         (FM.AreaIndex <> AModel.CurrentArea) then Continue;
 
       PageKey := '';
       if Result.UseTabs then
-      begin
-        PageKey := LastQuery;
-        if (AModel.LayoutMode = lmTabs) and (Trim(FM.TabName) <> '') then
-          PageKey := Trim(FM.TabName);
-      end;
+        PageKey := TabKey(AModel, QConf, FM);
       GroupKey := '';
       if AModel.LayoutMode = lmGroups then
         GroupKey := Trim(FM.GroupName);
+      { Already inside the group box of that name. }
+      if SameText(GroupKey, Area.Caption) then
+        GroupKey := '';
 
       PI := FindPage(PageKey);
       GI := FindGroup(PI, GroupKey);
@@ -278,8 +324,13 @@ begin
   PageH := AModel.TargetHeight;
   if Result.UseTabs then
   begin
-    Dec(PageW, 2 * FE_MARGIN + FE_TAB_FRAME_W);
-    Dec(PageH, 2 * FE_MARGIN + FE_TAB_HEADER_H);
+    Dec(PageW, FE_TAB_FRAME_W);
+    Dec(PageH, FE_TAB_HEADER_H);
+    if not Area.IsPageControl then
+    begin
+      Dec(PageW, 2 * FE_MARGIN);
+      Dec(PageH, 2 * FE_MARGIN);
+    end;
   end;
 
   for PI := 0 to High(Result.Pages) do
@@ -291,7 +342,7 @@ begin
       Top := Result.Pages[PI].Groups[GI].Bounds.Bottom;
     end;
 
-    if AModel.UseScrollBox and (Top > PageH) then
+    if AModel.UseScrollBox and not Area.Scrolls and (Top > PageH) then
     begin
       { Lay out again, leaving room for the scroll bar. }
       Result.Pages[PI].UseScrollBox := True;

@@ -23,9 +23,13 @@ type
     { True after a JSON import: Step 2 may then apply the imported field
       settings to a dataset with another name. }
     Imported:                Boolean;
-    { Free area of the target form, in 96-dpi pixels. HasRoom is False when
-      the form has none; the other values then mean nothing. }
-    HasRoom:                 Boolean;
+    { Where the user wants the fields: a component name, FE_TARGET_FORM or '' for
+      the automatic choice. }
+    TargetContainer:         string;
+    { Filled by TFETargetFinder.Assign. }
+    Areas:                   array of TFETargetArea;
+    { The selected area: free part of its container, in 96-dpi pixels. }
+    CurrentArea:             Integer;
     TargetLeft:              Integer;
     TargetTop:               Integer;
     TargetWidth:             Integer;
@@ -53,6 +57,8 @@ type
       put both datasets on one tab. }
     function  NewTabCaption(const AName, APath: string): string;
     function  TotalFieldCount: Integer;
+    { Makes BuildPlan plan the fields of that area. }
+    procedure SelectArea(AIndex: Integer);
     { Takes over everything that is part of a saved configuration. }
     procedure AssignConfig(ASource: TFEWizardModel);
 
@@ -78,7 +84,6 @@ begin
   GenerateValidation      := True;
   ExportJsonAfterGenerate := False;
   Imported                := False;
-  HasRoom                 := True;
   TargetWidth             := 560;
   TargetHeight            := 400;
   DataModules             := TFPList.Create;
@@ -148,8 +153,18 @@ begin
     Inc(Result, Length(FQueries[I].Fields));
 end;
 
+procedure TFEWizardModel.SelectArea(AIndex: Integer);
+begin
+  CurrentArea  := AIndex;
+  TargetLeft   := Areas[AIndex].Left;
+  TargetTop    := Areas[AIndex].Top;
+  TargetWidth  := Areas[AIndex].Width;
+  TargetHeight := Areas[AIndex].Height;
+end;
+
 procedure TFEWizardModel.AssignConfig(ASource: TFEWizardModel);
 begin
+  TargetContainer         := ASource.TargetContainer;
   Mode                    := ASource.Mode;
   LayoutMode              := ASource.LayoutMode;
   ColumnCount             := ASource.ColumnCount;

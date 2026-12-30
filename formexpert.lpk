@@ -35,6 +35,10 @@
         <UnitName Value="FE_ComponentGenerator"/>
       </Item>
       <Item>
+        <Filename Value="core\FE_TargetFinder.pas"/>
+        <UnitName Value="FE_TargetFinder"/>
+      </Item>
+      <Item>
         <Filename Value="core\FE_SourceWriter.pas"/>
         <UnitName Value="FE_SourceWriter"/>
       </Item>

@@ -49,7 +49,7 @@ type
     procedure BtnCancelClick(Sender: TObject);
     procedure SaveCurrentStep;
     procedure UpdateNavButtons;
-    function  CanGenerate: Boolean;
+    function  Accept(const AProblem: string): Boolean;
     function  ValidateCurrentStep: Boolean;
     procedure RecomputeColumnLayout;
     procedure RunGeneration;
@@ -74,7 +74,7 @@ implementation
 uses
   SysUtils, TypInfo, DB, LazFileUtils, Dialogs,
   FormEditingIntf, LazIDEIntf, ProjectIntf, PropEdits, SrcEditorIntf,
-  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_ReuseDetector;
+  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_TargetFinder;
 
 const
   StepTitles: array[1..7] of string = (
@@ -235,7 +235,6 @@ begin
   FModel.TargetUnitFile := AUnitFile;
   if ARoot <> nil then
     FModel.TargetFormClassName := ARoot.ClassName;
-  TFEComponentGenerator.MeasureTarget(ARoot, FModel);
   TFEComponentGenerator.LoadControlOwners(ADesigner, FModel);
   { The same list the Object Inspector offers for a DataSet property. }
   if GlobalDesignHook <> nil then
@@ -261,7 +260,7 @@ begin
   FStepLayout := TFEStepLayout.Create(Self);
   FStepLayout.Parent := FContent;
   FStepLayout.Align  := alClient;
-  FStepLayout.Init(FModel);
+  FStepLayout.Init(FModel, ARoot);
 
   FStepValidation := TFEStepValidation.Create(Self);
   FStepValidation.Parent := FContent;
@@ -318,7 +317,7 @@ begin
     5: FStepValidation.LoadFromModel;
     6: begin
          RecomputeColumnLayout;
-         TFEReuseDetector.Detect(FFormRoot, FModel);
+         TFETargetFinder.Assign(FFormRoot, FModel);
          FStepPreview.Refresh;
        end;
     7: FStepConfirm.Refresh;
@@ -341,14 +340,11 @@ begin
 end;
 
 { Tells now what would make the generation refuse to start in the last step. }
-function TFEWizardMain.CanGenerate: Boolean;
-var
-  Problem: string;
+function TFEWizardMain.Accept(const AProblem: string): Boolean;
 begin
-  Problem := TFEComponentGenerator.FindProblem(FFormRoot, FModel);
-  Result  := Problem = '';
+  Result := AProblem = '';
   if not Result then
-    MessageDlg('FormExpert', Problem, mtWarning, [mbOK], 0);
+    MessageDlg('FormExpert', AProblem, mtWarning, [mbOK], 0);
 end;
 
 function TFEWizardMain.ValidateCurrentStep: Boolean;
@@ -356,8 +352,10 @@ begin
   case FStep of
     1: Result := FStepMode.Validate;
     2: Result := FStepQuery.Validate;
-    3: Result := FStepFields.Validate and CanGenerate;
-    4: Result := FStepLayout.Validate;
+    3: Result := FStepFields.Validate and
+         Accept(TFEComponentGenerator.FindBadClasses(FFormRoot, FModel));
+    4: Result := FStepLayout.Validate and
+         Accept(TFEComponentGenerator.FindNoRoom(FFormRoot, FModel));
     5: Result := FStepValidation.Validate;
     6: Result := True;
     7: Result := FStepConfirm.Validate;

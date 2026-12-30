@@ -115,6 +115,8 @@ var
     Result[AIdx].Height                := FE_CTRL_H;
     Result[AIdx].ExistingComponentName := '';
     Result[AIdx].GeneratedName         := '';
+    Result[AIdx].Rebinds               := False;
+    Result[AIdx].AreaIndex             := 0;
     { The database fills auto-increment values, so never demand them. }
     Result[AIdx].ValidationRule.Required  := ARequired and (AKind <> fkAutoInc);
     Result[AIdx].ValidationRule.HasMin    := False;

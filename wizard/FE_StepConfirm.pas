@@ -52,7 +52,7 @@ end;
 procedure TFEStepConfirm.RebuildSummary;
 var
   SL: TStringList;
-  QI, FI, NameW, ClassW, LabelW: Integer;
+  I, QI, FI, NameW, ClassW, LabelW: Integer;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
 begin
@@ -65,6 +65,9 @@ begin
        FModel.ColumnCount,
        IfThen(FModel.UseScrollBox,   'Sim', 'Não'),
        IfThen(FModel.UsePageControl, 'Sim', 'Não')]));
+    for I := 0 to High(FModel.Areas) do
+      if FModel.Areas[I].HasFields then
+        SL.Add('Gerar em: ' + FModel.Areas[I].Path);
     SL.Add('');
     SL.Add(Format('Total de datasets: %d  |  Total de campos: %d',
       [FModel.QueryCount, FModel.TotalFieldCount]));
@@ -94,7 +97,8 @@ begin
            UTF8PadRight('"' + FM.LabelCaption + '"', LabelW + 2),
            IfThen(FM.ValidationRule.Required, '  [obrigatório]', '') +
            IfThen(FM.ExistingComponentName <> '',
-             '  [mantém ' + FM.ExistingComponentName + ']', '')])));
+             IfThen(FM.Rebinds, '  [liga de novo ', '  [mantém ') +
+             FM.ExistingComponentName + ']', '')])));
       end;
       SL.Add('');
     end;
