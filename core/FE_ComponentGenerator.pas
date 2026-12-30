@@ -106,7 +106,8 @@ const
     TDBComboBox, TDBListBox, TDBText, TDBImage, TDBDateTimePicker,
     TDBRadioGroup, TDBLookupComboBox, TDataSource);
 
-  CUSTOM_DATA_KEY = 'FormExpert';
+  CUSTOM_DATA_KEY  = 'FormExpert';
+  METHODS_DATA_KEY = 'FormExpertMethods';
 
 function ResolveComponentClass(const AClassName: string): TComponentClass;
 var
@@ -157,7 +158,7 @@ begin
     for FI := 0 to High(AModel.GetQuery(QI).Fields) do
     begin
       FM := AModel.GetQuery(QI).Fields[FI];
-      if FM.ExistingComponentName <> '' then Continue;
+      if FM.Excluded or (FM.ExistingComponentName <> '') then Continue;
       CC := ResolveComponentClass(FM.ComponentClass);
       if (CC = nil) or not CC.InheritsFrom(TControl) then
         Result := Result + LineEnding + Format('  %s: %s',
@@ -414,7 +415,7 @@ begin
   for QI := 0 to FModel.QueryCount - 1 do
   begin
     QConf := FModel.GetQuery(QI);
-    if Length(QConf.Fields) = 0 then Continue;
+    if FModel.WantedCount(QI) = 0 then Continue;
     DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
       QConf.QueryComponentName);
     if not (DatasetComp is TDataSet) then
@@ -453,7 +454,8 @@ begin
     for FI := 0 to High(QConf.Fields) do
     begin
       QConf.Fields[FI].GeneratedName := '';
-      if QConf.Fields[FI].ExistingComponentName = '' then Continue;
+      if QConf.Fields[FI].Excluded or
+         (QConf.Fields[FI].ExistingComponentName = '') then Continue;
       Ctrl := FRoot.FindComponent(QConf.Fields[FI].ExistingComponentName);
       if Ctrl = nil then Continue;
       QConf.Fields[FI].GeneratedName := Ctrl.Name;
@@ -631,8 +633,12 @@ begin
     TControl(ACtrl).ShowHint := True;
   end;
 
-  if (AMapping.FieldKind = fkAutoInc) and IsPublishedProp(ACtrl, 'ReadOnly') then
-    SetOrdProp(ACtrl, 'ReadOnly', Ord(True));
+  if AMapping.ReadOnly then
+    if IsPublishedProp(ACtrl, 'ReadOnly') then
+      SetOrdProp(ACtrl, 'ReadOnly', Ord(True))
+    else if ACtrl is TWinControl then
+      { e.g. TCheckBox, TComboBox }
+      TWinControl(ACtrl).Enabled := False;
 
   if (AMapping.FieldKind = fkString) and (R.MaxLength > 0) and
      IsPublishedProp(ACtrl, 'MaxLength') then
@@ -642,6 +648,8 @@ begin
     0..0 means unlimited. }
   if ACtrl is TCustomFloatSpinEdit then
   begin
+    if not (ACtrl is TCustomSpinEdit) and (AMapping.Source.Decimals >= 0) then
+      TCustomFloatSpinEdit(ACtrl).DecimalPlaces := AMapping.Source.Decimals;
     TCustomFloatSpinEdit(ACtrl).MinValue := 0;
     TCustomFloatSpinEdit(ACtrl).MaxValue := 0;
     if R.HasMin and R.HasMax and (R.MinValue < R.MaxValue) then
@@ -704,6 +712,7 @@ begin
   Buf := nil;
   for QI := 0 to FModel.QueryCount - 1 do
   begin
+    if FModel.WantedCount(QI) = 0 then Continue;
     DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
       FModel.GetQuery(QI).QueryComponentName);
     if (DatasetComp = nil) or (DatasetComp.Owner = FRoot) then Continue;
@@ -782,16 +791,33 @@ procedure TFEComponentGenerator.CreateValidation;
 var
   QI: Integer;
   QConf: TFEQueryConfig;
-  Source, Name, Error: string;
+  Source, Name, Error, Old: string;
   Buf: TCodeBuffer;
+  Written: TStringList;     // method name = fingerprint, kept in the project
+  ProjFile: TLazProjectFile;
+
+  { Lets a later generation tell whether the user edited the method. }
+  procedure Remember;
+  begin
+    Written.Values[Name] := TFESourceWriter.Fingerprint(
+      TFESourceWriter.MethodText(Buf, FRoot.ClassName, Name));
+  end;
+
 begin
   Buf := nil;
+  ProjFile := FormProjectFile(FDesigner);
+  Written  := TStringList.Create;
+  try
+  if ProjFile <> nil then
+    Written.CommaText := ProjFile.CustomData[METHODS_DATA_KEY];
+
   for QI := 0 to FModel.QueryCount - 1 do
   begin
     QConf  := FModel.GetQuery(QI);
+    if FModel.WantedCount(QI) = 0 then Continue;
     Source := TFEValidationBuilder.BuildMethod(FRoot.ClassName, QConf, FModel.Mode);
-    if Source = '' then Continue;
-    Name := TFEValidationBuilder.MethodName(QConf);
+    Name   := TFEValidationBuilder.MethodName(QConf);
+    if (Source = '') and (Written.IndexOfName(Name) < 0) then Continue;
 
     if Buf = nil then
     begin
@@ -803,6 +829,39 @@ begin
       end;
     end;
 
+    Old := TFESourceWriter.MethodText(Buf, FRoot.ClassName, Name);
+    if Source = '' then
+    begin
+      if Old <> '' then
+        FMessages.Add(Format('%s continua na unit, mas os campos não têm mais ' +
+          'regras. Apague a função se não precisar dela.', [Name]));
+      Continue;
+    end;
+
+    if Old <> '' then
+    begin
+      if TFESourceWriter.Fingerprint(Old) = TFESourceWriter.Fingerprint(Source) then
+      begin
+        Remember;
+        Continue;
+      end;
+      if Written.Values[Name] <> TFESourceWriter.Fingerprint(Old) then
+      begin
+        FMessages.Add(Format('%s já existe na unit e não foi alterado, porque ' +
+          'foi editado ou criado por uma versão anterior do FormExpert. Confira ' +
+          'as regras ou apague a função e gere de novo.', [Name]));
+        Continue;
+      end;
+      if TFESourceWriter.ReplaceMethod(Buf, FRoot.ClassName, Name, Source) then
+      begin
+        Remember;
+        FMessages.Add(Format('%s foi atualizado com as regras atuais.', [Name]));
+      end
+      else
+        FMessages.Add(Format('Não foi possível atualizar %s.', [Name]));
+      Continue;
+    end;
+
     case TFESourceWriter.AddMethod(Buf, FRoot.ClassName, Name,
            'function ' + Name + ': Boolean;', Source, Error) of
       amAdded:
@@ -811,6 +870,7 @@ begin
           TFESourceWriter.EnsureUnitInUses(Buf, 'Dialogs');
           if FModel.Mode = cmDataAware then
             TFESourceWriter.EnsureUnitInUses(Buf, 'DB');
+          Remember;
         end;
       amAlreadyExists:
         FMessages.Add(Format('%s já existe na unit e não foi alterado.', [Name]));
@@ -818,6 +878,16 @@ begin
         FMessages.Add(Format('Não foi possível inserir %s: %s',
           [Name, Error]));
     end;
+  end;
+
+  if (ProjFile <> nil) and
+     (ProjFile.CustomData[METHODS_DATA_KEY] <> Written.CommaText) then
+  begin
+    ProjFile.CustomData[METHODS_DATA_KEY] := Written.CommaText;
+    LazarusIDE.ActiveProject.Modified := True;
+  end;
+  finally
+    Written.Free;
   end;
 end;
 

@@ -392,7 +392,8 @@ var
     for QI := 0 to AModel.QueryCount - 1 do
       with AModel.GetQuery(QI) do
         for FI := 0 to High(Fields) do
-          if SameText(Fields[FI].ExistingComponentName, AName) then
+          if not Fields[FI].Excluded and
+             SameText(Fields[FI].ExistingComponentName, AName) then
             if Fields[FI].Rebinds then
               Exit(esRebound)
             else
@@ -515,7 +516,8 @@ begin
     Siblings := ContainerOfSiblings(ARoot, QConf);
     SetLength(Wanted[QI], Length(QConf.Fields));
     for FI := 0 to High(QConf.Fields) do
-      if QConf.Fields[FI].ExistingComponentName <> '' then
+      if QConf.Fields[FI].Excluded or
+         (QConf.Fields[FI].ExistingComponentName <> '') then
         Wanted[QI][FI] := nil
       else
         Wanted[QI][FI] := WantedContainer(ARoot, AModel, QConf,

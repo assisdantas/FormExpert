@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Grids,
-  FE_Types, FE_WizardModel, Math;
+  LCLType, FE_Types, FE_WizardModel, Math;
 
 type
   { Step 3 — map each field to a component.
@@ -28,6 +28,11 @@ type
     EdtGroup:     TEdit;
     LblTabInfo:   TLabel;
     LblGroupInfo: TLabel;
+    ChkReadOnly:  TCheckBox;
+    BtnUp:        TButton;
+    BtnDown:      TButton;
+    BtnAll:       TButton;
+    BtnNone:      TButton;
   private
     FModel:      TFEWizardModel;
     FCurrentRow: Integer;
@@ -36,7 +41,18 @@ type
     procedure FillGrid;
     procedure GridSelectCell(Sender: TObject; ACol, ARow: Integer;
       var CanSelect: Boolean);
+    procedure GridDrawCell(Sender: TObject; ACol, ARow: Integer; ARect: TRect;
+      AState: TGridDrawState);
+    procedure GridMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Integer);
+    procedure GridKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure DetailChanged(Sender: TObject);
+    procedure MoveClick(Sender: TObject);
+    procedure MarkAllClick(Sender: TObject);
+    procedure SetWanted(ARow: Integer; AWanted: Boolean);
+    procedure UpdateMoveButtons;
+    { Fills the grid again and selects ARow. }
+    procedure ShowRow(ARow: Integer);
     procedure LoadRowDetails(ARow: Integer);
     procedure SaveRowDetails(ARow: Integer);
     function  RowToQueryField(ARow: Integer; out QIdx, FIdx: Integer): Boolean;
@@ -52,17 +68,35 @@ type
   end;
 
 const
-  COL_FIELD = 0;
-  COL_TYPE  = 1;
-  COL_SUGE  = 2;
-  COL_COMP  = 3;
+  COL_WANT  = 0;   // Objects: 1 = generate the field
+  COL_FIELD = 1;
+  COL_TYPE  = 2;
+  COL_SUGE  = 3;
+  COL_COMP  = 4;
 
 implementation
 
 {$R *.lfm}
 
 uses
-  FE_FieldMapper;
+  Types, Dialogs, StrUtils, Themes, FE_FieldMapper;
+
+{ "Texto (calculado, oculto)" }
+function TypeCaption(const AMapping: TFEFieldMapping): string;
+var
+  Notes: string;
+begin
+  case AMapping.Source.Origin of
+    foCalculated: Notes := 'calculado';
+    foLookup:     Notes := 'lookup';
+  else
+    Notes := '';
+  end;
+  if AMapping.Source.Hidden then
+    Notes := Notes + IfThen(Notes <> '', ', ', '') + 'oculto';
+  Result := TFEFieldMapper.KindCaption(AMapping.FieldKind) +
+    IfThen(Notes <> '', ' (' + Notes + ')', '');
+end;
 
 constructor TFEStepFields.Create(AOwner: TComponent);
 begin
@@ -70,13 +104,22 @@ begin
   FCurrentRow := -1;
   InitGrid;
   GridFields.OnSelectCell   := @GridSelectCell;
+  GridFields.OnDrawCell     := @GridDrawCell;
+  GridFields.OnMouseDown    := @GridMouseDown;
+  GridFields.OnKeyDown      := @GridKeyDown;
   CmbComponent.OnChange     := @DetailChanged;
+  BtnUp.OnClick             := @MoveClick;
+  BtnDown.OnClick           := @MoveClick;
+  BtnAll.OnClick            := @MarkAllClick;
+  BtnNone.OnClick           := @MarkAllClick;
 end;
 
 procedure TFEStepFields.InitGrid;
 begin
-  GridFields.ColWidths[COL_FIELD] := 200;
-  GridFields.ColWidths[COL_TYPE]  := 110;
+  GridFields.ColWidths[COL_WANT]  := 50;
+  GridFields.ColWidths[COL_FIELD] := 180;
+  GridFields.ColWidths[COL_TYPE]  := 160;
+  GridFields.Cells[COL_WANT,  0] := 'Gerar';
   GridFields.ColWidths[COL_SUGE]  := 150;
   GridFields.ColWidths[COL_COMP]  := 150;
   GridFields.Cells[COL_FIELD, 0] := 'Campo';
@@ -107,8 +150,9 @@ begin
           QConf.QueryComponentName + '.' + QConf.Fields[FI].FieldName
       else
         GridFields.Cells[COL_FIELD, Row] := QConf.Fields[FI].FieldName;
-      GridFields.Cells[COL_TYPE,  Row] := 
-        TFEFieldMapper.KindCaption(QConf.Fields[FI].FieldKind);
+      GridFields.Objects[COL_WANT, Row] :=
+        TObject(PtrUInt(Ord(not QConf.Fields[FI].Excluded)));
+      GridFields.Cells[COL_TYPE,  Row] := TypeCaption(QConf.Fields[FI]);
       GridFields.Cells[COL_SUGE,  Row] := QConf.Fields[FI].SuggestedClass;
       GridFields.Cells[COL_COMP,  Row] := QConf.Fields[FI].ComponentClass;
       Inc(Row);
@@ -118,12 +162,100 @@ end;
 
 procedure TFEStepFields.Refresh;
 begin
+  ShowRow(1);
+end;
+
+procedure TFEStepFields.ShowRow(ARow: Integer);
+begin
   FCurrentRow := -1;   // the grid may select cells while it is filled
   FillGrid;
-  { Row 1 is selected from the start, so OnSelectCell does not fire for it. }
-  GridFields.Row := 1;
-  FCurrentRow := 1;
-  LoadRowDetails(1);
+  { OnSelectCell does not fire for a row that is selected already. }
+  GridFields.Row := ARow;
+  FCurrentRow := ARow;
+  LoadRowDetails(ARow);
+end;
+
+procedure TFEStepFields.GridDrawCell(Sender: TObject; ACol, ARow: Integer;
+  ARect: TRect; AState: TGridDrawState);
+const
+  Boxes: array[Boolean] of TThemedButton = (tbCheckBoxUncheckedNormal,
+    tbCheckBoxCheckedNormal);
+var
+  Details: TThemedElementDetails;
+  Size: TSize;
+begin
+  if (ACol <> COL_WANT) or (ARow < 1) then Exit;
+  Details := ThemeServices.GetElementDetails(
+    Boxes[GridFields.Objects[COL_WANT, ARow] <> nil]);
+  Size := ThemeServices.GetDetailSize(Details);
+  ARect.Left   := (ARect.Left + ARect.Right - Size.cx) div 2;
+  ARect.Top    := (ARect.Top + ARect.Bottom - Size.cy) div 2;
+  ARect.Right  := ARect.Left + Size.cx;
+  ARect.Bottom := ARect.Top + Size.cy;
+  ThemeServices.DrawElement(GridFields.Canvas.Handle, Details, ARect);
+end;
+
+procedure TFEStepFields.GridMouseDown(Sender: TObject; Button: TMouseButton;
+  Shift: TShiftState; X, Y: Integer);
+var
+  Col, Row: Integer;
+begin
+  if Button <> mbLeft then Exit;
+  GridFields.MouseToCell(X, Y, Col, Row);
+  if (Col = COL_WANT) and (Row >= 1) then
+    SetWanted(Row, GridFields.Objects[COL_WANT, Row] = nil);
+end;
+
+procedure TFEStepFields.GridKeyDown(Sender: TObject; var Key: Word;
+  Shift: TShiftState);
+begin
+  if (Key = VK_SPACE) and (Shift = []) then
+  begin
+    SetWanted(GridFields.Row, GridFields.Objects[COL_WANT, GridFields.Row] = nil);
+    Key := 0;
+  end;
+end;
+
+procedure TFEStepFields.SetWanted(ARow: Integer; AWanted: Boolean);
+var
+  QI, FI: Integer;
+  QConf: TFEQueryConfig;
+begin
+  if not RowToQueryField(ARow, QI, FI) then Exit;
+  QConf := FModel.GetQuery(QI);
+  QConf.Fields[FI].Excluded := not AWanted;
+  FModel.SetQuery(QI, QConf);
+  GridFields.Objects[COL_WANT, ARow] := TObject(PtrUInt(Ord(AWanted)));
+  GridFields.InvalidateCell(COL_WANT, ARow);
+end;
+
+procedure TFEStepFields.MarkAllClick(Sender: TObject);
+var
+  Row: Integer;
+begin
+  for Row := 1 to FModel.TotalFieldCount do
+    SetWanted(Row, Sender = BtnAll);
+end;
+
+procedure TFEStepFields.MoveClick(Sender: TObject);
+var
+  QI, FI, Delta: Integer;
+begin
+  if not RowToQueryField(FCurrentRow, QI, FI) then Exit;
+  SaveRowDetails(FCurrentRow);
+  Delta := IfThen(Sender = BtnUp, -1, 1);
+  if FModel.MoveField(QI, FI, Delta) then
+    ShowRow(FCurrentRow + Delta);
+end;
+
+procedure TFEStepFields.UpdateMoveButtons;
+var
+  QI, FI: Integer;
+  Found: Boolean;
+begin
+  Found := RowToQueryField(FCurrentRow, QI, FI);
+  BtnUp.Enabled   := Found and (FI > 0);
+  BtnDown.Enabled := Found and (FI < High(FModel.GetQuery(QI).Fields));
 end;
 
 procedure TFEStepFields.GridSelectCell(Sender: TObject; ACol, ARow: Integer;
@@ -178,6 +310,8 @@ begin
   EdtHint.Text  := FM.Hint;
   EdtTab.Text   := FM.TabName;
   EdtGroup.Text := FM.GroupName;
+  ChkReadOnly.Checked := FM.ReadOnly;
+  UpdateMoveButtons;
 end;
 
 procedure TFEStepFields.SaveRowDetails(ARow: Integer);
@@ -198,6 +332,7 @@ begin
   FM.Hint           := EdtHint.Text;
   FM.TabName        := EdtTab.Text;
   FM.GroupName      := EdtGroup.Text;
+  FM.ReadOnly       := ChkReadOnly.Checked;
 
   QConf.Fields[FI] := FM;
   FModel.SetQuery(QI, QConf);
@@ -219,7 +354,10 @@ end;
 function TFEStepFields.Validate: Boolean;
 begin
   SaveToModel;
-  Result := FModel.TotalFieldCount > 0;
+  Result := FModel.TotalWantedCount > 0;
+  if not Result then
+    MessageDlg('FormExpert', 'Marque ao menos um campo na coluna "Gerar".',
+      mtWarning, [mbOK], 0);
 end;
 
 end.

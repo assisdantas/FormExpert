@@ -90,6 +90,7 @@ end;
 function SerialiseMapping(const M: TFEFieldMapping): TJSONObject;
 var
   Stubs: TJSONArray;
+  Source: TJSONObject;
   I: Integer;
 begin
   Stubs := TJSONArray.Create;
@@ -110,8 +111,21 @@ begin
     'width',          M.Width,
     'height',         M.Height,
     'eventStubs',     Stubs,
+    'include',        not M.Excluded,
+    'readOnly',       M.ReadOnly,
     'validation',     SerialiseValidation(M.ValidationRule)
   ]);
+  if M.Source.Known then
+  begin
+    Source := TJSONObject.Create([
+      'caption',   M.Source.Caption,
+      'hidden',    M.Source.Hidden,
+      'readOnly',  M.Source.ReadOnly,
+      'required',  M.Source.Required,
+      'maxLength', M.Source.MaxLength
+    ]);
+    Result.Add('source', Source);
+  end;
 end;
 
 function SerialiseQuery(const Q: TFEQueryConfig): TJSONObject;
@@ -164,7 +178,7 @@ end;
 
 procedure ReadConfig(Root: TJSONObject; AModel: TFEWizardModel);
 var
-  QObj, FObj, VObj: TJSONObject;
+  QObj, FObj, VObj, SObj: TJSONObject;
   QArr, FArr, StArr: TJSONArray;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
@@ -216,6 +230,22 @@ begin
           FM.GeneratedName         := '';
           FM.Rebinds               := False;
           FM.AreaIndex             := 0;
+
+          FM.Excluded := not FObj.Get('include', True);
+          FM.ReadOnly := FObj.Get('readOnly', FM.FieldKind = fkAutoInc);
+          { Type, origin and decimals are read from the dataset again. }
+          FM.Source := Default(TFEFieldSource);
+          FM.Source.Decimals := -1;
+          SObj := TJSONObject(FObj.Find('source', jtObject));
+          if SObj <> nil then
+          begin
+            FM.Source.Known     := True;
+            FM.Source.Caption   := SObj.Get('caption', '');
+            FM.Source.Hidden    := SObj.Get('hidden', False);
+            FM.Source.ReadOnly  := SObj.Get('readOnly', False);
+            FM.Source.Required  := SObj.Get('required', False);
+            FM.Source.MaxLength := SObj.Get('maxLength', 0);
+          end;
 
           StArr := TJSONArray(FObj.Find('eventStubs', jtArray));
           if StArr <> nil then

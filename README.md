@@ -9,6 +9,11 @@ campo e gera os componentes diretamente no form designer.
 
 - Geração automática de componentes a partir dos `FieldDefs`/`Fields` do dataset,
   com sugestão de componente por tipo de campo (editável pelo usuário).
+- Leitura das propriedades dos campos: rótulo (`DisplayLabel`), `Visible`,
+  `ReadOnly`, casas decimais e campos calculados ou lookup. Ocultos vêm
+  desmarcados; calculados e lookup, como somente leitura e sem validação.
+- Escolha e ordem dos campos no passo 3. Se o dataset mudar, o que você não
+  alterou acompanha a mudança.
 - Dois modos: **data-aware** (`TDBEdit`, `TDBCheckBox`, `TDBMemo`...) ou
   **controles comuns** (`TEdit`, `TCheckBox`, `TMemo`...).
 - Criação automática de um `TDataSource` vinculado ao dataset quando nenhum já
@@ -16,8 +21,8 @@ campo e gera os componentes diretamente no form designer.
 - Organização em colunas, abas (`TPageControl`/`TTabSheet`) ou grupos
   (`TGroupBox`), com `TScrollBox` quando os campos não cabem no formulário.
 - Validação de campos (obrigatório, min/max): gera na classe do form uma função
-  `Validar<NomeDoDataset>: Boolean`, a ser chamada antes de gravar. Uma função já
-  existente nunca é sobrescrita.
+  `Validar<NomeDoDataset>: Boolean`, a ser chamada antes de gravar. Ao gerar de
+  novo, a função é atualizada, a não ser que você a tenha editado.
 - Suporte a múltiplas `TSQLQuery` no mesmo formulário.
 - Datasets de `TDataModule` do projeto, desde que ele esteja aberto no designer.
   Um `TDataSource` já existente no próprio DataModule é reaproveitado.

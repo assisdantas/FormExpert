@@ -120,10 +120,9 @@ var
   end;
 
 var
-  I, F, O, OF_: Integer;
+  I, O: Integer;
   DS: TDataSet;
   QConf: TFEQueryConfig;
-  Kind: TFEFieldKind;
 begin
   SetLength(Old, FModel.QueryCount);
   SetLength(Used, FModel.QueryCount);
@@ -153,16 +152,7 @@ begin
       if not AnsiEndsText('.' + Old[O].TabCaption,
            '.' + Old[O].QueryComponentName) then
         QConf.TabCaption := Old[O].TabCaption;
-      for F := 0 to High(QConf.Fields) do
-      begin
-        OF_ := FindField(Old[O], QConf.Fields[F].FieldName);
-        if OF_ < 0 then Continue;
-        { The type always comes from the dataset; if it changed, the old
-          component and rules no longer make sense. }
-        Kind := QConf.Fields[F].FieldKind;
-        if Old[O].Fields[OF_].FieldKind = Kind then
-          QConf.Fields[F] := Old[O].Fields[OF_];
-      end;
+      QConf.Fields := TFEQueryInspector.MergeFields(QConf.Fields, Old[O].Fields);
     end;
     FModel.AddQuery(QConf);
   end;

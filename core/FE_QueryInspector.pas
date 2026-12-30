@@ -31,6 +31,11 @@ type
     class function ReadFieldMappings(ADataset: TDataSet;
       AMode: TFEComponentMode): TFEFieldMappings;
 
+    { ANew, as just read from the dataset, with the settings and the order of
+      AOld. What the user did not change follows the dataset. }
+    class function MergeFields(const ANew,
+      AOld: TFEFieldMappings): TFEFieldMappings;
+
     { Returns the path of the TDataSource linked to ADataset, in ARoot or else
       next to the dataset, or an empty string if none is found. }
     class function FindDataSourceName(ARoot: TComponent;
@@ -40,7 +45,7 @@ type
 implementation
 
 uses
-  SysUtils, FE_FieldMapper;
+  SysUtils, Math, FE_FieldMapper;
 
 class function TFEQueryInspector.FindDatasets(ARoot: TComponent;
   ADataModules: TFPList): TStringList;
@@ -98,7 +103,7 @@ var
   Suggested: string;
 
   procedure FillFromField(AIdx: Integer; const AName: string;
-    AKind: TFEFieldKind; ARequired: Boolean; AMaxLen: Integer);
+    AKind: TFEFieldKind; AType: TFieldType; ARequired: Boolean; ASize: Integer);
   begin
     Suggested := TFEFieldMapper.KindToComponentClass(AKind, AMode);
     Result[AIdx].FieldName             := AName;
@@ -106,6 +111,7 @@ var
     Result[AIdx].SuggestedClass        := Suggested;
     Result[AIdx].ComponentClass        := Suggested;
     Result[AIdx].UserOverridden        := False;
+    Result[AIdx].Excluded              := False;
     Result[AIdx].LabelCaption          := TFEFieldMapper.SuggestCaption(AName);
     Result[AIdx].Hint                  := '';
     Result[AIdx].TabName               := '';
@@ -126,9 +132,50 @@ var
     Result[AIdx].ValidationRule.MinLength := 0;
     { Size only means "characters" for text; it is the scale of BCD fields. }
     if AKind = fkString then
-      Result[AIdx].ValidationRule.MaxLength := AMaxLen
+      Result[AIdx].ValidationRule.MaxLength := ASize
     else
       Result[AIdx].ValidationRule.MaxLength := 0;
+
+    { The database fills it. }
+    Result[AIdx].ReadOnly := AKind = fkAutoInc;
+    with Result[AIdx].Source do
+    begin
+      Known     := True;
+      Origin    := foData;
+      Hidden    := False;
+      ReadOnly  := Result[AIdx].ReadOnly;
+      Caption   := Result[AIdx].LabelCaption;
+      Required  := Result[AIdx].ValidationRule.Required;
+      MaxLength := Result[AIdx].ValidationRule.MaxLength;
+      case AType of
+        ftBCD, ftFMTBcd: Decimals := ASize;
+        ftCurrency:      Decimals := 2;
+      else
+        Decimals := -1;
+      end;
+    end;
+  end;
+
+  { What only a persistent field knows. }
+  procedure AddFieldProperties(AField: TField; var AMapping: TFEFieldMapping);
+  begin
+    { Without a label of its own a field returns its name. }
+    if AField.DisplayLabel <> AField.FieldName then
+      AMapping.LabelCaption := AField.DisplayLabel;
+    case AField.FieldKind of
+      DB.fkCalculated, DB.fkInternalCalc: AMapping.Source.Origin := foCalculated;
+      DB.fkLookup:                        AMapping.Source.Origin := foLookup;
+    end;
+    if AMapping.Source.Origin <> foData then
+      AMapping.ValidationRule.Required := False;
+    AMapping.ReadOnly := AMapping.ReadOnly or AField.ReadOnly or
+      (AMapping.Source.Origin <> foData);
+    AMapping.Excluded := not AField.Visible;
+
+    AMapping.Source.Caption  := AMapping.LabelCaption;
+    AMapping.Source.Hidden   := AMapping.Excluded;
+    AMapping.Source.ReadOnly := AMapping.ReadOnly;
+    AMapping.Source.Required := AMapping.ValidationRule.Required;
   end;
 
 begin
@@ -140,11 +187,15 @@ begin
   begin
     SetLength(Result, ADataset.Fields.Count);
     for I := 0 to ADataset.Fields.Count - 1 do
+    begin
       FillFromField(I,
         ADataset.Fields[I].FieldName,
         TFEFieldMapper.FieldToKind(ADataset.Fields[I]),
+        ADataset.Fields[I].DataType,
         ADataset.Fields[I].Required,
         ADataset.Fields[I].Size);
+      AddFieldProperties(ADataset.Fields[I], Result[I]);
+    end;
     Exit;
   end;
 
@@ -164,8 +215,94 @@ begin
     FillFromField(I,
       ADataset.FieldDefs[I].Name,
       TFEFieldMapper.FieldDefToKind(ADataset.FieldDefs[I]),
+      ADataset.FieldDefs[I].DataType,
       ADataset.FieldDefs[I].Required,
       ADataset.FieldDefs[I].Size);
+end;
+
+{ The settings of AOld on the field that is now ANew. }
+function MergeField(const ANew, AOld: TFEFieldMapping): TFEFieldMapping;
+begin
+  Result := AOld;
+  Result.FieldName := ANew.FieldName;
+  Result.FieldKind := ANew.FieldKind;
+  Result.Source    := ANew.Source;
+
+  if AOld.Source.Known then
+  begin
+    if AOld.LabelCaption = AOld.Source.Caption then
+      Result.LabelCaption := ANew.LabelCaption;
+    if AOld.Excluded = AOld.Source.Hidden then
+      Result.Excluded := ANew.Excluded;
+    if AOld.ReadOnly = AOld.Source.ReadOnly then
+      Result.ReadOnly := ANew.ReadOnly;
+    if AOld.ValidationRule.Required = AOld.Source.Required then
+      Result.ValidationRule.Required := ANew.ValidationRule.Required;
+    if AOld.ValidationRule.MaxLength = AOld.Source.MaxLength then
+      Result.ValidationRule.MaxLength := ANew.ValidationRule.MaxLength;
+  end
+  else
+  begin
+    Result.Excluded := ANew.Excluded;
+    Result.ReadOnly := ANew.ReadOnly;
+  end;
+
+  if AOld.FieldKind <> ANew.FieldKind then
+  begin
+    { The component and the rules were for another type. }
+    Result.SuggestedClass := ANew.SuggestedClass;
+    Result.ComponentClass := ANew.ComponentClass;
+    Result.UserOverridden := False;
+    Result.EventStubs     := nil;
+    Result.ValidationRule := ANew.ValidationRule;
+  end;
+
+  { More characters than the field holds are never right. }
+  with Result.ValidationRule do
+  begin
+    if ANew.Source.MaxLength > 0 then
+      MaxLength := Min(MaxLength, ANew.Source.MaxLength);
+    if MaxLength > 0 then
+      MinLength := Min(MinLength, MaxLength);
+  end;
+end;
+
+class function TFEQueryInspector.MergeFields(const ANew,
+  AOld: TFEFieldMappings): TFEFieldMappings;
+
+  function Find(const AFields: TFEFieldMappings; const AName: string): Integer;
+  begin
+    Result := High(AFields);
+    while (Result >= 0) and not SameText(AFields[Result].FieldName, AName) do
+      Dec(Result);
+  end;
+
+var
+  I, N, P: Integer;
+  Merged: TFEFieldMappings;
+begin
+  Merged := nil;
+  SetLength(Merged, Length(ANew));
+  N := 0;
+  for I := 0 to High(AOld) do
+  begin
+    P := Find(ANew, AOld[I].FieldName);
+    if (P < 0) or (N > High(Merged)) then Continue;
+    Merged[N] := MergeField(ANew[P], AOld[I]);
+    Inc(N);
+  end;
+  SetLength(Merged, N);
+  { A new field goes after the one it follows in the dataset. }
+  for I := 0 to High(ANew) do
+  begin
+    if Find(AOld, ANew[I].FieldName) >= 0 then Continue;
+    if I = 0 then
+      P := 0
+    else
+      P := Find(Merged, ANew[I - 1].FieldName) + 1;
+    Insert(ANew[I], Merged, P);
+  end;
+  Result := Merged;
 end;
 
 class function TFEQueryInspector.FindDataSourceName(ARoot: TComponent;

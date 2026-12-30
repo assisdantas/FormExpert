@@ -61,7 +61,7 @@ implementation
 {$R *.lfm}
 
 uses
-  Dialogs, StrUtils;
+  Dialogs, StrUtils, FE_ValidationBuilder;
 
 constructor TFEStepValidation.Create(AOwner: TComponent);
 begin
@@ -102,17 +102,25 @@ var
   QI, FI, Row: Integer;
   FM: TFEFieldMapping;
 begin
-  GridValid.RowCount := Max(FModel.TotalFieldCount + 1, 2);
+  GridValid.RowCount := Max(FModel.TotalWantedCount + 1, 2);
   Row := 1;
   for QI := 0 to FModel.QueryCount - 1 do
     for FI := 0 to High(FModel.GetQuery(QI).Fields) do
     begin
       FM := FModel.GetQuery(QI).Fields[FI];
+      if not TFEValidationBuilder.CanValidate(FM) then Continue;
       GridValid.Cells[VC_FIELD, Row] := IfThen(FModel.QueryCount > 1,
         FModel.GetQuery(QI).QueryComponentName + '.', '') + FM.FieldName;
       ShowRule(Row, FM.ValidationRule);
       Inc(Row);
     end;
+  if Row = 1 then
+  begin
+    GridValid.Rows[1].Clear;
+    GridValid.Cells[VC_FIELD, 1] := '(nenhum campo editável)';
+  end;
+  GridValid.RowCount := Max(Row, 2);
+  PanDetail.Enabled  := Row > 1;
 end;
 
 procedure TFEStepValidation.LoadFromModel;
@@ -134,6 +142,8 @@ begin
   for QI := 0 to FModel.QueryCount - 1 do
     for FI := 0 to High(FModel.GetQuery(QI).Fields) do
     begin
+      if not TFEValidationBuilder.CanValidate(FModel.GetQuery(QI).Fields[FI]) then
+        Continue;
       if R = ARow then
       begin
         QIdx := QI; FIdx := FI; Result := True; Exit;
@@ -226,7 +236,6 @@ begin
     SpinMaxLen.Value    := V.MaxLength;
     EdtMinVal.Text      := IfThen(V.HasMin, FloatToStr(V.MinValue), '');
     EdtMaxVal.Text      := IfThen(V.HasMax, FloatToStr(V.MaxValue), '');
-    ChkRequired.Enabled := FModel.GetQuery(QI).Fields[FI].FieldKind <> fkAutoInc;
     SpinMinLen.Enabled  := IsText;
     SpinMaxLen.Enabled  := IsText;
     EdtMinVal.Enabled   := IsNumber;

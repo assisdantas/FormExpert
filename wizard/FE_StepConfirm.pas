@@ -35,7 +35,7 @@ implementation
 {$R *.lfm}
 
 uses
-  StrUtils, Math, LazUTF8;
+  StrUtils, Math, LazUTF8, FE_ValidationBuilder;
 
 procedure TFEStepConfirm.Init(AModel: TFEWizardModel);
 begin
@@ -55,6 +55,7 @@ var
   I, QI, FI, NameW, ClassW, LabelW: Integer;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
+  NotWanted: string;
 begin
   SL := TStringList.Create;
   try
@@ -70,20 +71,26 @@ begin
         SL.Add('Gerar em: ' + FModel.Areas[I].Path);
     SL.Add('');
     SL.Add(Format('Total de datasets: %d  |  Total de campos: %d',
-      [FModel.QueryCount, FModel.TotalFieldCount]));
+      [FModel.QueryCount, FModel.TotalWantedCount]));
     SL.Add('');
     for QI := 0 to FModel.QueryCount - 1 do
     begin
       QConf := FModel.GetQuery(QI);
       SL.Add(Format('Dataset: %s  (%d campos)',
-        [QConf.QueryComponentName, Length(QConf.Fields)]));
+        [QConf.QueryComponentName, FModel.WantedCount(QI)]));
       { The memo has a fixed-width font. Pad by characters: Format counts the
         bytes of accented letters. }
       NameW  := 0;
       ClassW := 0;
       LabelW := 0;
+      NotWanted := '';
       for FI := 0 to High(QConf.Fields) do
       begin
+        if QConf.Fields[FI].Excluded then
+        begin
+          NotWanted := NotWanted + IfThen(NotWanted <> '', ', ', '') + QConf.Fields[FI].FieldName;
+          Continue;
+        end;
         NameW  := Max(NameW,  UTF8Length(QConf.Fields[FI].FieldName));
         ClassW := Max(ClassW, UTF8Length(QConf.Fields[FI].ComponentClass));
         LabelW := Max(LabelW, UTF8Length(QConf.Fields[FI].LabelCaption));
@@ -91,15 +98,21 @@ begin
       for FI := 0 to High(QConf.Fields) do
       begin
         FM := QConf.Fields[FI];
+        if FM.Excluded then Continue;
         SL.Add(TrimRight(Format('  %s → %s  %s%s',
           [UTF8PadRight(FM.FieldName, NameW),
            UTF8PadRight(FM.ComponentClass, ClassW),
            UTF8PadRight('"' + FM.LabelCaption + '"', LabelW + 2),
-           IfThen(FM.ValidationRule.Required, '  [obrigatório]', '') +
+           IfThen(FM.ValidationRule.Required and
+             TFEValidationBuilder.CanValidate(FM), '  [obrigatório]', '') +
+           IfThen(FM.ReadOnly and (FM.ExistingComponentName = ''),
+             '  [somente leitura]', '') +
            IfThen(FM.ExistingComponentName <> '',
              IfThen(FM.Rebinds, '  [liga de novo ', '  [mantém ') +
              FM.ExistingComponentName + ']', '')])));
       end;
+      if NotWanted <> '' then
+        SL.Add('  Fora da geração: ' + NotWanted);
       SL.Add('');
     end;
     MemoSummary.Lines.Assign(SL);

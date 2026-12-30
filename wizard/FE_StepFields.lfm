@@ -9,7 +9,7 @@ object FEStepFields: TFEStepFields
     Width = 580
     Height = 200
     Align = alClient
-    ColCount = 4
+    ColCount = 5
     FixedCols = 0
     FixedRows = 1
     Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goRowSelect]
@@ -111,6 +111,51 @@ object FEStepFields: TFEStepFields
       Height = 22
       Anchors = [akLeft, akTop, akRight]
       TabOrder = 4
+    end
+    object ChkReadOnly: TCheckBox
+      Left = 372
+      Top = 29
+      Width = 198
+      Height = 20
+      Anchors = [akTop, akRight]
+      Caption = 'Somente leitura'
+      TabOrder = 5
+    end
+    object BtnUp: TButton
+      Left = 370
+      Top = 54
+      Width = 98
+      Height = 25
+      Anchors = [akTop, akRight]
+      Caption = 'Subir'
+      TabOrder = 6
+    end
+    object BtnDown: TButton
+      Left = 472
+      Top = 54
+      Width = 98
+      Height = 25
+      Anchors = [akTop, akRight]
+      Caption = 'Descer'
+      TabOrder = 7
+    end
+    object BtnAll: TButton
+      Left = 370
+      Top = 83
+      Width = 98
+      Height = 25
+      Anchors = [akTop, akRight]
+      Caption = 'Marcar todos'
+      TabOrder = 8
+    end
+    object BtnNone: TButton
+      Left = 472
+      Top = 83
+      Width = 98
+      Height = 25
+      Anchors = [akTop, akRight]
+      Caption = 'Desmarcar'
+      TabOrder = 9
     end
     object LblTabInfo: TLabel
       Left = 370

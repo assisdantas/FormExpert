@@ -66,8 +66,8 @@ type
     { Height the fields of an area take, without scrolling. Selects the area. }
     class function NeededHeight(AModel: TFEWizardModel; AArea: Integer): Integer;
 
-    { Plans the fields of the selected area. Fields with
-      ExistingComponentName <> '' are already on the form and are left out. }
+    { Plans the fields of the selected area. Excluded fields and those with
+      ExistingComponentName <> '' (already on the form) are left out. }
     class function BuildPlan(AModel: TFEWizardModel): TFELayoutPlan;
   end;
 
@@ -296,7 +296,7 @@ begin
     for FI := 0 to High(QConf.Fields) do
     begin
       FM := QConf.Fields[FI];
-      if (FM.ExistingComponentName <> '') or
+      if FM.Excluded or (FM.ExistingComponentName <> '') or
          (FM.AreaIndex <> AModel.CurrentArea) then Continue;
 
       PageKey := '';

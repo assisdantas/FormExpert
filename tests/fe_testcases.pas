@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Types, fpcunit, testregistry, DB, BufDataset, Controls, StdCtrls,
-  Forms, DBCtrls, ExtCtrls, ComCtrls, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
+  Forms, DBCtrls, ExtCtrls, ComCtrls, Spin, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
   FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
   FE_ComponentGenerator, FE_TargetFinder;
@@ -43,6 +43,15 @@ type
     procedure ClassFollowsMode;
     procedure RefreshSuggestionsKeepsOverrides;
     procedure ReadFields;
+    procedure ReadFieldProperties;
+    procedure MergeFollowsDataset;
+    procedure MergeKeepsUserSettings;
+    procedure MergeKeepsOrder;
+    procedure MergeWithOldFile;
+    procedure MoveField;
+    procedure JsonFieldChoices;
+    procedure ValidationSkipsFields;
+    procedure ReplaceMethodInSource;
     procedure LayoutColumns;
     procedure LayoutTallControlsDoNotOverlap;
     procedure LayoutTabs;
@@ -110,6 +119,9 @@ type
     procedure ContainerFailureUndoesPages;
     procedure ContainerList;
     procedure PreviewOfExisting;
+    procedure ExcludedFieldsAreLeftOut;
+    procedure ReadOnlyFields;
+    procedure DecimalsOfSpinEdit;
   end;
 
 implementation
@@ -270,6 +282,256 @@ begin
   AssertTrue(M[1].ValidationRule.Required);
   AssertEquals(60, M[1].ValidationRule.MaxLength);
   AssertEquals('scale is not a length', 0, M[2].ValidationRule.MaxLength);
+end;
+
+procedure TFormExpertTests.ReadFieldProperties;
+var
+  DS: TBufDataset;
+  M: TFEFieldMappings;
+
+  procedure Add(AClass: TFieldClass; const AName, ALabel: string;
+    AKind: DB.TFieldKind);
+  var
+    F: TField;
+  begin
+    F := AClass.Create(DS);
+    F.FieldName := AName;
+    F.FieldKind := AKind;
+    F.Required  := True;
+    F.Visible   := AName <> 'OCULTO';
+    F.ReadOnly  := AName = 'FIXO';
+    if ALabel <> '' then F.DisplayLabel := ALabel;
+    F.DataSet := DS;
+  end;
+
+begin
+  DS := TBufDataset.Create(nil);
+  try
+    Add(TStringField, 'NOME_CLI', 'Nome do cliente', DB.fkData);
+    Add(TStringField, 'NOME_FANTASIA', '', DB.fkData);
+    Add(TStringField, 'OCULTO', '', DB.fkData);
+    Add(TStringField, 'FIXO', '', DB.fkData);
+    Add(TStringField, 'CALC', '', DB.fkCalculated);
+    Add(TStringField, 'LOOK', '', DB.fkLookup);
+    Add(TBCDField, 'PRECO', '', DB.fkData);
+    DS.FieldByName('PRECO').Size := 3;
+    M := TFEQueryInspector.ReadFieldMappings(DS, cmDataAware);
+  finally
+    DS.Free;
+  end;
+  AssertEquals('Nome do cliente', M[0].LabelCaption);
+  AssertFalse(M[0].Excluded);
+  AssertFalse(M[0].ReadOnly);
+  AssertEquals(TFEFieldMapper.SuggestCaption('NOME_FANTASIA'), M[1].LabelCaption);
+  AssertTrue('hidden', M[2].Excluded);
+  AssertTrue('read-only', M[3].ReadOnly);
+  AssertTrue('the rule applies if it becomes editable', M[3].ValidationRule.Required);
+  AssertTrue(M[4].Source.Origin = foCalculated);
+  AssertTrue(M[4].ReadOnly);
+  AssertFalse(M[4].Excluded);
+  AssertFalse('calculated is never required', M[4].ValidationRule.Required);
+  AssertTrue(M[5].Source.Origin = foLookup);
+  AssertTrue(M[5].ReadOnly);
+  AssertEquals(3, M[6].Source.Decimals);
+  AssertEquals(-1, M[0].Source.Decimals);
+end;
+
+function NewField(const AName: string; AMaxLength: Integer): TFEFieldMapping;
+begin
+  Result := Default(TFEFieldMapping);
+  Result.FieldName      := AName;
+  Result.FieldKind      := fkString;
+  Result.LabelCaption   := AName;
+  Result.ComponentClass := 'TDBEdit';
+  Result.SuggestedClass := 'TDBEdit';
+  Result.ValidationRule.MaxLength := AMaxLength;
+  Result.Source.Known     := True;
+  Result.Source.Caption   := AName;
+  Result.Source.MaxLength := AMaxLength;
+end;
+
+function Fields(const AItems: array of TFEFieldMapping): TFEFieldMappings;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(AItems));
+  for I := 0 to High(AItems) do Result[I] := AItems[I];
+end;
+
+function NamesOf(const AFields: TFEFieldMappings): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(AFields) do Result := Result + AFields[I].FieldName;
+end;
+
+procedure TFormExpertTests.MergeFollowsDataset;
+var
+  Old, New: TFEFieldMapping;
+  M: TFEFieldMappings;
+begin
+  Old := NewField('A', 60);
+  Old.Hint := 'dica';
+  New := NewField('A', 80);
+  New.LabelCaption := 'Novo';      New.Source.Caption  := 'Novo';
+  New.ReadOnly     := True;        New.Source.ReadOnly := True;
+  New.Excluded     := True;        New.Source.Hidden   := True;
+  New.ValidationRule.Required := True;  New.Source.Required := True;
+  M := TFEQueryInspector.MergeFields(Fields([New]), Fields([Old]));
+  AssertEquals(80, M[0].ValidationRule.MaxLength);
+  AssertEquals('Novo', M[0].LabelCaption);
+  AssertTrue(M[0].ReadOnly and M[0].Excluded and M[0].ValidationRule.Required);
+  AssertEquals('dica', M[0].Hint);
+
+  { Another type: the component and the rules start again, the rest stays. }
+  New.FieldKind := fkInteger;
+  New.ComponentClass := 'TDBText';
+  New.Source.MaxLength := 0;
+  New.ValidationRule.MaxLength := 0;
+  M := TFEQueryInspector.MergeFields(Fields([New]), Fields([Old]));
+  AssertEquals('TDBText', M[0].ComponentClass);
+  AssertEquals(0, M[0].ValidationRule.MaxLength);
+  AssertEquals('dica', M[0].Hint);
+end;
+
+procedure TFormExpertTests.MergeKeepsUserSettings;
+var
+  Old: TFEFieldMapping;
+  M: TFEFieldMappings;
+begin
+  Old := NewField('A', 60);
+  Old.LabelCaption := 'Meu';
+  Old.Excluded := True;
+  Old.ReadOnly := True;
+  Old.ValidationRule.Required  := True;
+  Old.ValidationRule.MaxLength := 50;
+  Old.ValidationRule.MinLength := 45;
+  M := TFEQueryInspector.MergeFields(Fields([NewField('A', 80)]), Fields([Old]));
+  AssertEquals('Meu', M[0].LabelCaption);
+  AssertTrue(M[0].Excluded and M[0].ReadOnly and M[0].ValidationRule.Required);
+  AssertEquals(50, M[0].ValidationRule.MaxLength);
+  { The field became smaller than the limit of the user. }
+  M := TFEQueryInspector.MergeFields(Fields([NewField('A', 40)]), Fields([Old]));
+  AssertEquals(40, M[0].ValidationRule.MaxLength);
+  AssertEquals(40, M[0].ValidationRule.MinLength);
+end;
+
+procedure TFormExpertTests.MergeKeepsOrder;
+var
+  Old, New: TFEFieldMappings;
+begin
+  Old := Fields([NewField('C', 0), NewField('A', 0), NewField('X', 0), NewField('B', 0)]);
+  New := Fields([NewField('N', 0), NewField('A', 0), NewField('M', 0),
+    NewField('B', 0), NewField('C', 0), NewField('D', 0)]);
+  { X is gone; N, M and D are new. }
+  AssertEquals('NCDAMB', NamesOf(TFEQueryInspector.MergeFields(New, Old)));
+  AssertEquals('NAMBCD', NamesOf(TFEQueryInspector.MergeFields(New, nil)));
+end;
+
+procedure TFormExpertTests.MergeWithOldFile;
+var
+  Old, New: TFEFieldMapping;
+  M: TFEFieldMappings;
+begin
+  Old := NewField('A', 60);
+  Old.Source := Default(TFEFieldSource);
+  Old.LabelCaption := 'Do arquivo';
+  New := NewField('A', 40);
+  New.Excluded := True;
+  New.ReadOnly := True;
+  M := TFEQueryInspector.MergeFields(Fields([New]), Fields([Old]));
+  AssertEquals('Do arquivo', M[0].LabelCaption);
+  AssertTrue(M[0].Excluded and M[0].ReadOnly);
+  AssertEquals(40, M[0].ValidationRule.MaxLength);
+end;
+
+procedure TFormExpertTests.MoveField;
+begin
+  AddQuery('A', 3);
+  AssertFalse(FModel.MoveField(0, 0, -1));
+  AssertFalse(FModel.MoveField(0, 2, 1));
+  AssertTrue(FModel.MoveField(0, 0, 1));
+  AssertTrue(FModel.MoveField(0, 1, 1));
+  AssertEquals('F1F2F0', NamesOf(FModel.GetQuery(0).Fields));
+end;
+
+procedure TFormExpertTests.JsonFieldChoices;
+var
+  Q: TFEQueryConfig;
+  Json: string;
+begin
+  AddQuery('A', 0);
+  Q := FModel.GetQuery(0);
+  Q.Fields := Fields([NewField('A', 60), NewField('B', 0)]);
+  Q.Fields[0].Excluded := True;
+  Q.Fields[1].ReadOnly := True;
+  Q.Fields[0].Source.Required := True;
+  FModel.SetQuery(0, Q);
+  Json := TFEJsonSerializer.ModelToJson(FModel);
+  FModel.ClearQueries;
+  TFEJsonSerializer.JsonToModel(Json, FModel);
+  Q := FModel.GetQuery(0);
+  AssertTrue(Q.Fields[0].Excluded and not Q.Fields[1].Excluded);
+  AssertTrue(Q.Fields[1].ReadOnly and not Q.Fields[0].ReadOnly);
+  AssertTrue(Q.Fields[0].Source.Known and Q.Fields[0].Source.Required);
+  AssertEquals(60, Q.Fields[0].Source.MaxLength);
+  AssertEquals('A', Q.Fields[0].Source.Caption);
+
+  { A file from before these settings. }
+  TFEJsonSerializer.JsonToModel('{"queries":[{"fields":[{"fieldName":"X"},' +
+    '{"fieldName":"ID","fieldKind":"autoinc"}]}]}', FModel);
+  Q := FModel.GetQuery(0);
+  AssertFalse(Q.Fields[0].Excluded or Q.Fields[0].ReadOnly or Q.Fields[0].Source.Known);
+  AssertTrue(Q.Fields[1].ReadOnly);
+end;
+
+procedure TFormExpertTests.ValidationSkipsFields;
+var
+  Q: TFEQueryConfig;
+  S: string;
+  I: Integer;
+begin
+  AddQuery('A', 3);
+  Q := FModel.GetQuery(0);
+  for I := 0 to 2 do Q.Fields[I].ValidationRule.Required := True;
+  Q.Fields[0].Excluded := True;
+  Q.Fields[1].ReadOnly := True;
+  S := TFEValidationBuilder.BuildMethod('TForm1', Q, cmDataAware);
+  AssertEquals(0, Pos('F0', S));
+  AssertEquals(0, Pos('F1', S));
+  AssertTrue(Pos('F2', S) > 0);
+end;
+
+procedure TFormExpertTests.ReplaceMethodInSource;
+var
+  Buf: TCodeBuffer;
+  Error, Before: string;
+const
+  Body1 = 'function TForm1.Validar: Boolean;'#10'begin'#10'  Result := True;'#10'end;';
+  Body2 = 'function TForm1.Validar: Boolean;'#10'var'#10'  Campo: Integer;'#10 +
+    'begin'#10'  Campo := 1; // ção'#10'  Result := Campo > 0;'#10'end;';
+begin
+  Buf := CodeToolBoss.CreateFile('fe_dummy2.pas');
+  Buf.Source := 'unit fe_dummy2;'#10'{$mode objfpc}{$H+}'#10'interface'#10 +
+    'type'#10'  TForm1 = class(TObject)'#10'  public'#10'    procedure Outro;'#10 +
+    '  end;'#10'implementation'#10'procedure TForm1.Outro;'#10'begin'#10'end;'#10'end.'#10;
+  AssertEquals('', TFESourceWriter.MethodText(Buf, 'TForm1', 'Validar'));
+  AssertFalse(TFESourceWriter.ReplaceMethod(Buf, 'TForm1', 'Validar', Body2));
+  AssertTrue(TFESourceWriter.AddMethod(Buf, 'TForm1', 'Validar',
+    'function Validar: Boolean;', Body1, Error) = amAdded);
+  Before := Buf.Source;
+  AssertEquals(TFESourceWriter.Fingerprint(Body1), TFESourceWriter.Fingerprint(
+    TFESourceWriter.MethodText(Buf, 'TForm1', 'Validar')));
+  AssertTrue(TFESourceWriter.ReplaceMethod(Buf, 'TForm1', 'Validar', Body2));
+  AssertEquals(TFESourceWriter.Fingerprint(Body2), TFESourceWriter.Fingerprint(
+    TFESourceWriter.MethodText(Buf, 'TForm1', 'Validar')));
+  AssertTrue('the other method stays', Pos('procedure TForm1.Outro;', Buf.Source) > 0);
+  { And back: nothing else in the unit has changed. }
+  AssertTrue(TFESourceWriter.ReplaceMethod(Buf, 'TForm1', 'Validar', Body1));
+  AssertEquals(TFESourceWriter.Fingerprint(Before),
+    TFESourceWriter.Fingerprint(Buf.Source));
 end;
 
 procedure TFormExpertTests.LayoutColumns;
@@ -1217,6 +1479,66 @@ begin
   AssertEquals(0, Kept);
   AssertEquals(1, Rebound);
   AssertEquals(2, Other);
+end;
+
+procedure TGeneratorTests.ExcludedFieldsAreLeftOut;
+var
+  Q: TFEQueryConfig;
+  E: TDBEdit;
+begin
+  E := TDBEdit(Container(TDBEdit, 'DBEditC', 10, 300, 100, 23));
+  AddDataset('Q', ['A', 'B', 'C']);
+  AddDataset('R', ['X']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[1].Excluded := True;
+  Q.Fields[1].ComponentClass := 'TNaoExiste';
+  Q.Fields[2].Excluded := True;
+  FModel.SetQuery(0, Q);
+  Q := FModel.GetQuery(1);
+  Q.Fields[0].Excluded := True;
+  FModel.SetQuery(1, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(1, FGen.CreatedCount);
+  AssertEquals('its control is not touched', 0, FGen.ReusedCount);
+  AssertEquals('', E.DataField);
+  AssertTrue(FForm.FindComponent('DBEditB') = nil);
+  { Only one TDataSource: nothing of R is generated. }
+  AssertTrue(FForm.FindComponent('DataSource1') <> nil);
+  AssertTrue(FForm.FindComponent('DataSource2') = nil);
+end;
+
+procedure TGeneratorTests.ReadOnlyFields;
+var
+  Q: TFEQueryConfig;
+begin
+  FModel.Mode := cmStandard;
+  AddDataset('Q', ['A', 'B', 'C']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ReadOnly := True;
+  Q.Fields[1].ReadOnly := True;
+  Q.Fields[1].ComponentClass := 'TCheckBox';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertTrue(TEdit(FForm.FindComponent('EditA')).ReadOnly);
+  AssertTrue(TEdit(FForm.FindComponent('EditA')).Enabled);
+  AssertFalse('has no ReadOnly', TCheckBox(FForm.FindComponent('CheckBoxB')).Enabled);
+  AssertFalse(TEdit(FForm.FindComponent('EditC')).ReadOnly);
+end;
+
+procedure TGeneratorTests.DecimalsOfSpinEdit;
+var
+  Q: TFEQueryConfig;
+begin
+  FModel.Mode := cmStandard;
+  AddDataset('Q', ['A', 'B']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass  := 'TFloatSpinEdit';
+  Q.Fields[0].Source.Decimals := 4;
+  Q.Fields[1].ComponentClass  := 'TFloatSpinEdit';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals(4, TFloatSpinEdit(FForm.FindComponent('FloatSpinEditA')).DecimalPlaces);
+  AssertEquals(2, TFloatSpinEdit(FForm.FindComponent('FloatSpinEditB')).DecimalPlaces);
 end;
 
 initialization

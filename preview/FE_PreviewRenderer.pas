@@ -309,7 +309,7 @@ begin
   for QI := 0 to FModel.QueryCount - 1 do
     for I := 0 to High(FModel.GetQuery(QI).Fields) do
       with FModel.GetQuery(QI).Fields[I] do
-        if ExistingComponentName <> '' then
+        if not Excluded and (ExistingComponentName <> '') then
           if Rebinds then AnyRebound := True else AnyKept := True;
 
   X := FE_MARGIN;

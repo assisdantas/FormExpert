@@ -26,9 +26,27 @@ type
     MaxLength:  Integer;
   end;
 
+  TFEFieldOrigin = (foData, foCalculated, foLookup);
+
+  { What the dataset says about a field. Kept next to the settings the user can
+    change, so that a later change in the dataset only replaces the others. }
+  TFEFieldSource = record
+    Known:     Boolean;   // False in files of older versions
+    Caption:   string;
+    Origin:    TFEFieldOrigin;
+    Hidden:    Boolean;
+    ReadOnly:  Boolean;
+    Required:  Boolean;
+    MaxLength: Integer;
+    Decimals:  Integer;   // -1 = unknown
+  end;
+
   TFEFieldMapping = record
     FieldName:             string;
     FieldKind:             TFEFieldKind;
+    Source:                TFEFieldSource;
+    Excluded:              Boolean; // the user does not want this field
+    ReadOnly:              Boolean;
     SuggestedClass:        string;  // read-only, computed by FE_FieldMapper
     ComponentClass:        string;  // may be overridden by the user
     UserOverridden:        Boolean; // True when user changed ComponentClass manually

@@ -57,6 +57,13 @@ type
       put both datasets on one tab. }
     function  NewTabCaption(const AName, APath: string): string;
     function  TotalFieldCount: Integer;
+    { Fields the user wants, in one query or in all of them. }
+    function  WantedCount(AQuery: Integer): Integer;
+    function  TotalWantedCount: Integer;
+    { Swaps the field with its neighbour (ADelta = -1 or 1) in the same query.
+      False at either end. }
+    function  MoveField(AQuery, AField, ADelta: Integer): Boolean;
+
     { Makes BuildPlan plan the fields of that area. }
     procedure SelectArea(AIndex: Integer);
     { Takes over everything that is part of a saved configuration. }
@@ -151,6 +158,40 @@ begin
   Result := 0;
   for I := 0 to High(FQueries) do
     Inc(Result, Length(FQueries[I].Fields));
+end;
+
+function TFEWizardModel.WantedCount(AQuery: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FQueries[AQuery].Fields) do
+    if not FQueries[AQuery].Fields[I].Excluded then Inc(Result);
+end;
+
+function TFEWizardModel.TotalWantedCount: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(FQueries) do
+    Inc(Result, WantedCount(I));
+end;
+
+function TFEWizardModel.MoveField(AQuery, AField, ADelta: Integer): Boolean;
+var
+  Fields: TFEFieldMappings;
+  Moved: TFEFieldMapping;
+begin
+  Result := (AField + ADelta >= 0) and
+    (AField + ADelta <= High(FQueries[AQuery].Fields));
+  if not Result then Exit;
+  { A copy: GetQuery hands out the same array. }
+  Fields := Copy(FQueries[AQuery].Fields);
+  Moved  := Fields[AField];
+  Fields[AField] := Fields[AField + ADelta];
+  Fields[AField + ADelta] := Moved;
+  FQueries[AQuery].Fields := Fields;
 end;
 
 procedure TFEWizardModel.SelectArea(AIndex: Integer);

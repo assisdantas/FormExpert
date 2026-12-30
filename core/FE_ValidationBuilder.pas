@@ -16,6 +16,10 @@ type
   public
     class function MethodName(const AQConf: TFEQueryConfig): string;
 
+    { False for fields that are not generated, that the user cannot edit or that
+      the database fills. }
+    class function CanValidate(const AMapping: TFEFieldMapping): Boolean;
+
     { Whole method, or '' when no field has a rule that can be checked.
       In standard mode the GeneratedName of the fields must be filled. }
     class function BuildMethod(const AFormClass: string;
@@ -42,6 +46,13 @@ class function TFEValidationBuilder.MethodName(
 begin
   { The dataset may be in a data module: "DataModule1.SQLQuery1". }
   Result := 'Validar' + StringReplace(AQConf.QueryComponentName, '.', '_', []);
+end;
+
+class function TFEValidationBuilder.CanValidate(
+  const AMapping: TFEFieldMapping): Boolean;
+begin
+  Result := not AMapping.Excluded and not AMapping.ReadOnly and
+    (AMapping.FieldKind <> fkAutoInc);
 end;
 
 class function TFEValidationBuilder.BuildMethod(const AFormClass: string;
@@ -182,8 +193,7 @@ begin
   NeedsVar := False;
   for I := 0 to High(AQConf.Fields) do
   begin
-    { Filled by the database. }
-    if AQConf.Fields[I].FieldKind = fkAutoInc then Continue;
+    if not CanValidate(AQConf.Fields[I]) then Continue;
     Caption := AQConf.Fields[I].LabelCaption;
     if Caption = '' then Caption := AQConf.Fields[I].FieldName;
     if AMode = cmDataAware then
