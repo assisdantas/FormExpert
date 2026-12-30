@@ -2,8 +2,10 @@
 
 Pacote para a IDE Lazarus (Free Pascal) que adiciona **Tools > FormExpert...** ao
 menu. Um wizard multi-step lê os campos de um ou mais `TSQLQuery` (ou qualquer
-`TDataSet`) do formulário ativo ou de um `TDataModule`, sugere o componente visual adequado para cada
-campo e gera os componentes diretamente no form designer.
+`TDataSet`) do formulário ativo ou de um `TDataModule`, sugere o componente visual
+adequado para cada campo e gera os componentes diretamente no form designer.
+
+Versão 1.0.0 · [Histórico de alterações](CHANGELOG.md) · [Licença MIT](LICENSE)
 
 ## Funcionalidades
 
@@ -63,31 +65,97 @@ campo e gera os componentes diretamente no form designer.
 Os presets ficam na pasta `formexpert_presets`, dentro da pasta de configuração da
 IDE. São arquivos `.json` comuns: para levar um a outra máquina, copie o arquivo.
 
+## Compatibilidade
+
+| Lazarus | Free Pascal | Sistema | Situação |
+|---|---|---|---|
+| 4.8 | 3.2.2 | Windows, 32 bits | Testado na IDE |
+| 4.8 | 3.2.2 | Windows, 64 bits | Testado na IDE |
+
+Outras versões e sistemas podem funcionar, mas não foram testados.
+
+O pacote depende de `IDEIntf`, `CodeTools`, `LCL`, `FCL` e `DateTimeCtrls`, que já
+vêm com o Lazarus.
+
 ## Instalar
 
-```
-Lazarus IDE > Packages > Open Package File...
-  → abrir formexpert.lpk
-  → Compile  (Ctrl+F9 dentro do package editor)
-  → Install  (botão Install no package editor)
-  → Lazarus reinicia e o menu Tools > FormExpert... aparece
-```
+1. Baixe ou clone este repositório numa pasta fixa: a IDE compila o pacote a
+   partir dela.
+2. No Lazarus, abra **Packages > Open Package File...** e escolha
+   `formexpert.lpk`.
+3. Clique em **Compile** e depois em **Use > Install**.
+4. Confirme a recompilação da IDE. Ela reinicia com o menu
+   **Tools > FormExpert...**.
 
-Para recompilar após alterações no código:
-
-```
-Packages > Rebuild IDE...
-```
+Para atualizar, baixe a versão nova na mesma pasta e use
+**Packages > Rebuild IDE...**. Para remover, use
+**Packages > Install/Uninstall Packages...**.
 
 ## Uso
 
-1. Abra um formulário no designer. O `TSQLQuery` (ou outro `TDataSet`) já
-   configurado pode estar nele ou em um `TDataModule` também aberto.
-2. **Tools > FormExpert...**
-3. Siga os 7 passos do wizard: tipo de componente, dataset(s), mapeamento de
-   campos, layout, validação, preview e confirmação.
-4. Clique em **Gerar** — os componentes são criados no form designer via
-   `FormEditingHook`, e o Undo do Lazarus remove os componentes criados.
+1. Abra um formulário no designer. O `TSQLQuery` (ou outro `TDataSet`) pode estar
+   nele ou em um `TDataModule` também aberto.
+2. O dataset precisa ter campos: crie-os no editor de campos (duplo clique no
+   dataset) ou conecte o banco em tempo de projeto.
+3. Abra **Tools > FormExpert...** e siga os passos:
+
+| Passo | O que você faz |
+|---|---|
+| 1. Modo | Escolhe data-aware ou controles comuns; aplica um preset ou importa um JSON |
+| 2. Dataset | Marca um ou mais datasets |
+| 3. Campos | Escolhe, ordena e ajusta componente, rótulo, dica, aba e grupo |
+| 4. Layout | Define colunas, abas ou grupos, e onde gerar |
+| 5. Validação | Define obrigatório, mínimo e máximo |
+| 6. Preview | Confere como o formulário vai ficar |
+| 7. Confirmar | Revisa o resumo, marca as mudanças em controles existentes e gera |
+
+4. Clique em **Gerar**. Se não gostar do resultado, um Desfazer no designer remove
+   os controles criados. O código da função de validação fica na unit.
+
+### Usar a validação gerada
+
+A função mostra uma mensagem no primeiro problema e devolve `False`. Chame-a antes de
+gravar:
+
+```pascal
+procedure TFormClientes.BtnSalvarClick(Sender: TObject);
+begin
+  if not ValidarSQLQuery1 then Exit;
+  SQLQuery1.Post;
+end;
+```
+
+### Regerar depois de mudar o banco
+
+Atualize os campos do dataset e abra o wizard de novo. Os controles existentes são
+mantidos, os campos novos entram junto deles, e o passo 7 lista o que mudou. Um
+campo renomeado aparece como um removido e um novo.
+
+## Arquivos de configuração
+
+Na pasta de configuração da IDE, valendo para todos os projetos:
+
+- `formexpert_rules.json`: suas regras de sugestão.
+- `formexpert_presets`: seus presets, um arquivo por preset.
+
+O JSON exportado fica ao lado da unit, como `<unit>.formexpert.json`. Ele e os
+presets usam o mesmo formato:
+
+| Chave | Conteúdo |
+|---|---|
+| `version` | Versão do formato, hoje 2. Sem ela, o arquivo é lido como versão 1 |
+| `mode` | `dataAware` ou `standard` |
+| `layoutMode` | `columns`, `tabs` ou `groups` |
+| `columnCount`, `useScrollBox`, `usePageControl`, `proportionalWidth` | Opções do passo 4 |
+| `generateEventStubs`, `generateValidation`, `exportJsonAfterGenerate` | Opções do passo 7 |
+| `queries` | Datasets, cada um com seus `fields` (vazio em um preset sem opções de campos) |
+
+## Limitações
+
+- Não gera telas de mestre/detalhe nem `TDBGrid`.
+- A validação não tem máscaras, expressões regulares nem regras condicionais.
+- Ao trocar um componente existente por outro, os eventos do antigo não passam
+  para o novo.
 
 ## Testes
 
@@ -96,7 +164,8 @@ lazbuild tests\formexpert_tests.lpi
 tests\lib\formexpert_tests.exe -a --format=plain
 ```
 
-## Requisitos
+Os testes não precisam da IDE aberta.
 
-- Lazarus IDE com `IDEIntf` e `CodeTools` (qualquer versão recente).
-- Free Pascal em modo `{$mode objfpc}{$H+}`.
+## Licença
+
+[MIT](LICENSE).

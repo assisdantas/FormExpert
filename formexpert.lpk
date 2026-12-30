@@ -4,6 +4,7 @@
     <PathDelim Value="\"/>
     <Name Value="formexpert"/>
     <Type Value="DesignTime"/>
+    <Author Value="assisdantas"/>
     <CompilerOptions>
       <Version Value="11"/>
       <PathDelim Value="\"/>
@@ -12,6 +13,9 @@
         <UnitOutputDirectory Value="units\$(TargetCPU)-$(TargetOS)\$(LCLWidgetType)"/>
       </SearchPaths>
     </CompilerOptions>
+    <Description Value="Wizard da IDE que gera no form designer os controles dos campos de um dataset."/>
+    <License Value="MIT"/>
+    <Version Major="1"/>
     <Files>
       <Item>
         <Filename Value="formexpert_register.pas"/>
