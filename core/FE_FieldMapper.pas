@@ -23,6 +23,19 @@ type
     class procedure KindToAlternatives(Kind: TFEFieldKind;
       Mode: TFEComponentMode; AList: TStrings);
 
+    { The suggestion for a field without a rule of the user. }
+    class function DefaultClass(const AMapping: TFEFieldMapping;
+      Mode: TFEComponentMode): string;
+    { Decimal places of the component; AKnown = False means a guess. }
+    class function DecimalsOf(const AMapping: TFEFieldMapping;
+      out AKnown: Boolean): Integer;
+    { "S;N": the values of a check box or radio group, checked one first. }
+    class function CheckValuesOf(const AMapping: TFEFieldMapping): string;
+
+    { Name of the kind in files. }
+    class function KindId(Kind: TFEFieldKind): string;
+    class function KindOfId(const AId: string): TFEFieldKind;
+
     { Portuguese display name of the kind. }
     class function KindCaption(Kind: TFEFieldKind): string;
 
@@ -54,8 +67,8 @@ begin
     ftDateTime, ftTimeStamp:             Result := fkDateTime;
     ftString, ftFixedChar, ftWideString,
     ftFixedWideChar, ftGuid:             Result := fkString;
-    ftSmallint, ftInteger, ftWord,
-    ftLargeint:                          Result := fkInteger;
+    ftSmallint, ftInteger, ftWord:       Result := fkInteger;
+    ftLargeint:                          Result := fkLargeInt;
     ftFloat, ftCurrency, ftBCD,
     ftFMTBcd:                            Result := fkFloat;
   else
@@ -76,10 +89,60 @@ end;
 class function TFEFieldMapper.KindCaption(Kind: TFEFieldKind): string;
 const
   Names: array[TFEFieldKind] of string = (
-    'Texto', 'Inteiro', 'Decimal', 'Lógico', 'Data', 'Hora', 'Data/hora',
+    'Texto', 'Inteiro', 'Inteiro 64 bits', 'Decimal', 'Lógico', 'Data', 'Hora', 'Data/hora',
     'Memo', 'Blob', 'Autoincremento', 'Desconhecido');
 begin
   Result := Names[Kind];
+end;
+
+class function TFEFieldMapper.KindId(Kind: TFEFieldKind): string;
+const
+  Ids: array[TFEFieldKind] of string = (
+    'string', 'integer', 'largeint', 'float', 'boolean', 'date', 'time',
+    'datetime', 'memo', 'blob', 'autoinc', 'unknown');
+begin
+  Result := Ids[Kind];
+end;
+
+class function TFEFieldMapper.KindOfId(const AId: string): TFEFieldKind;
+begin
+  for Result := Low(TFEFieldKind) to High(TFEFieldKind) do
+    if KindId(Result) = AId then Exit;
+  Result := fkUnknown;
+end;
+
+class function TFEFieldMapper.DefaultClass(const AMapping: TFEFieldMapping;
+  Mode: TFEComponentMode): string;
+begin
+  if (Mode = cmDataAware) and (AMapping.Source.Origin = foLookup) then
+    Result := 'TDBLookupComboBox'
+  else
+    Result := KindToComponentClass(AMapping.FieldKind, Mode);
+end;
+
+class function TFEFieldMapper.DecimalsOf(const AMapping: TFEFieldMapping;
+  out AKnown: Boolean): Integer;
+begin
+  AKnown := True;
+  if AMapping.HasDecimals then Exit(AMapping.Decimals);
+  if AMapping.Source.Known and (AMapping.Source.Decimals >= 0) then
+    Exit(AMapping.Source.Decimals);
+  AKnown := False;
+  Result := 2;   // the default of TFloatSpinEdit
+end;
+
+class function TFEFieldMapper.CheckValuesOf(const AMapping: TFEFieldMapping): string;
+begin
+  Result := AMapping.CheckValues;
+  if Result = '' then Result := AMapping.SuggestedValues;
+  if Result = '' then
+    case AMapping.FieldKind of
+      fkBoolean:             Result := 'True;False';
+      fkInteger, fkLargeInt,
+      fkFloat:               Result := '1;0';
+    else
+      Result := 'S;N';
+    end;
 end;
 
 class function TFEFieldMapper.AdaptClassToMode(const AClassName: string;
@@ -123,6 +186,7 @@ begin
     case Kind of
       fkString:   Result := 'TDBEdit';
       fkInteger:  Result := 'TDBEdit';
+      fkLargeInt: Result := 'TDBEdit';
       fkFloat:    Result := 'TDBEdit';
       fkBoolean:  Result := 'TDBCheckBox';
       fkDate:     Result := 'TDBDateTimePicker';
@@ -138,6 +202,8 @@ begin
     case Kind of
       fkString:   Result := 'TEdit';
       fkInteger:  Result := 'TSpinEdit';
+      { TSpinEdit has 32 bits only. }
+      fkLargeInt: Result := 'TEdit';
       fkFloat:    Result := 'TFloatSpinEdit';
       fkBoolean:  Result := 'TCheckBox';
       fkDate:     Result := 'TDateTimePicker';
@@ -162,11 +228,17 @@ begin
           AList.Add('TDBEdit');
           AList.Add('TDBMemo');
           AList.Add('TDBComboBox');
+          AList.Add('TDBLookupComboBox');
+          AList.Add('TDBCheckBox');
+          AList.Add('TDBRadioGroup');
         end;
-      fkInteger, fkFloat:
+      fkInteger, fkLargeInt, fkFloat:
         begin
           AList.Add('TDBEdit');
           AList.Add('TDBText');
+          AList.Add('TDBLookupComboBox');
+          AList.Add('TDBCheckBox');
+          AList.Add('TDBRadioGroup');
         end;
       fkBoolean:
         begin
@@ -203,16 +275,24 @@ begin
           AList.Add('TEdit');
           AList.Add('TMemo');
           AList.Add('TComboBox');
+          AList.Add('TCheckBox');
+          AList.Add('TRadioGroup');
         end;
       fkInteger:
         begin
           AList.Add('TSpinEdit');
           AList.Add('TEdit');
+          AList.Add('TCheckBox');
+          AList.Add('TRadioGroup');
         end;
+      fkLargeInt:
+        AList.Add('TEdit');
       fkFloat:
         begin
           AList.Add('TFloatSpinEdit');
           AList.Add('TEdit');
+          AList.Add('TCheckBox');
+          AList.Add('TRadioGroup');
         end;
       fkBoolean:
         begin

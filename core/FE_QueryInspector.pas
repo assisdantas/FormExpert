@@ -156,6 +156,19 @@ var
     end;
   end;
 
+  { "#,##0.000" -> 3; -1 without a decimal separator. }
+  function DecimalsOfFormat(const AFormat: string): Integer;
+  var
+    P: Integer;
+  begin
+    P := Pos('.', AFormat);
+    if P = 0 then Exit(-1);
+    Result := 0;
+    while (P + Result < Length(AFormat)) and
+          (AFormat[P + Result + 1] in ['0', '#']) do
+      Inc(Result);
+  end;
+
   { What only a persistent field knows. }
   procedure AddFieldProperties(AField: TField; var AMapping: TFEFieldMapping);
   begin
@@ -169,7 +182,19 @@ var
     if AMapping.Source.Origin <> foData then
       AMapping.ValidationRule.Required := False;
     AMapping.ReadOnly := AMapping.ReadOnly or AField.ReadOnly or
-      (AMapping.Source.Origin <> foData);
+      (AMapping.Source.Origin = foCalculated) or
+      { Only a TDBLookupComboBox can change one, through its key field. }
+      ((AMapping.Source.Origin = foLookup) and (AMode = cmStandard));
+    { The type does not tell; how the user shows the value does. }
+    if (AField is TFloatField) and (AMapping.Source.Decimals < 0) then
+    begin
+      if TFloatField(AField).Currency then
+        AMapping.Source.Decimals := 2
+      else
+        AMapping.Source.Decimals := Max(
+          DecimalsOfFormat(TFloatField(AField).EditFormat),
+          DecimalsOfFormat(TFloatField(AField).DisplayFormat));
+    end;
     AMapping.Excluded := not AField.Visible;
 
     AMapping.Source.Caption  := AMapping.LabelCaption;
@@ -254,7 +279,12 @@ begin
     Result.ComponentClass := ANew.ComponentClass;
     Result.UserOverridden := False;
     Result.EventStubs     := nil;
-    Result.ValidationRule := ANew.ValidationRule;
+    Result.HasDecimals    := False;
+    Result.CheckValues    := '';
+    { Limits of a number suit any other number. }
+    if not ((AOld.FieldKind in FE_NUMBER_KINDS) and
+            (ANew.FieldKind in FE_NUMBER_KINDS)) then
+      Result.ValidationRule := ANew.ValidationRule;
   end;
 
   { More characters than the field holds are never right. }

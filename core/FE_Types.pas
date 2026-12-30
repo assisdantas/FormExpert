@@ -10,7 +10,7 @@ uses
 type
   TFEComponentMode = (cmDataAware, cmStandard);
   TFELayoutMode    = (lmColumns, lmTabs, lmGroups);
-  TFEFieldKind     = (fkString, fkInteger, fkFloat, fkBoolean,
+  TFEFieldKind     = (fkString, fkInteger, fkLargeInt, fkFloat, fkBoolean,
                       fkDate, fkTime, fkDateTime, fkMemo, fkBlob,
                       fkAutoInc, fkUnknown);
 
@@ -49,6 +49,7 @@ type
     ReadOnly:              Boolean;
     SuggestedClass:        string;  // read-only, computed by FE_FieldMapper
     ComponentClass:        string;  // may be overridden by the user
+    SuggestedValues:       string;  // of a check box, from a rule of the user
     UserOverridden:        Boolean; // True when user changed ComponentClass manually
     LabelCaption:          string;
     Hint:                  string;
@@ -59,6 +60,14 @@ type
     Height:                Integer;
     EventStubs:            TStringArray;
     ValidationRule:        TFEValidationRule;
+    HasDecimals:           Boolean; // Decimals was set by the user
+    Decimals:              Integer;
+    CheckValues:           string;  // "S;N", set by the user; '' = automatic
+    { The list of a TDBLookupComboBox on a normal field. A lookup field of the
+      dataset brings its own. }
+    LookupDataset:         string;  // path, as in TFEQueryConfig
+    LookupKey:             string;
+    LookupDisplay:         string;
     ExistingComponentName: string;  // filled by FE_ReuseDetector
     Rebinds:               Boolean; // the existing control has lost its binding
     AreaIndex:             Integer; // into TFEWizardModel.Areas; -1 = none
@@ -110,6 +119,9 @@ const
   FE_MARGIN   = 8;
   FE_ROW_GAP  = 10;   // vertical space between two rows
   FE_MAX_COLUMNS = 6;
+  FE_MAX_DECIMALS = 15;   // what a Double holds
+
+  FE_NUMBER_KINDS = [fkInteger, fkLargeInt, fkFloat];
 
   { TFEWizardModel.TargetContainer for the form itself; not a valid name. }
   FE_TARGET_FORM = '.';

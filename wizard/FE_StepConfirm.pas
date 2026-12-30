@@ -35,7 +35,7 @@ implementation
 {$R *.lfm}
 
 uses
-  StrUtils, Math, LazUTF8, FE_ValidationBuilder;
+  StrUtils, Math, LazUTF8, FE_FieldMapper, FE_ValidationBuilder;
 
 procedure TFEStepConfirm.Init(AModel: TFEWizardModel);
 begin
@@ -47,6 +47,30 @@ begin
   ChkEventStubs.Checked := FModel.GenerateEventStubs;
   ChkValidation.Checked := FModel.GenerateValidation;
   ChkExportJson.Checked := FModel.ExportJsonAfterGenerate;
+end;
+
+{ What the options of step 3 set, or a warning when something is missing. }
+function OptionsNote(const FM: TFEFieldMapping): string;
+var
+  Known: Boolean;
+  Places: Integer;
+begin
+  Result := '';
+  if FM.ExistingComponentName <> '' then Exit;
+  if SameText(FM.ComponentClass, 'TFloatSpinEdit') then
+  begin
+    Places := TFEFieldMapper.DecimalsOf(FM, Known);
+    Result := Format('  [%d casas%s]', [Places, IfThen(Known, '', ', a conferir')]);
+  end
+  else if AnsiMatchText(FM.ComponentClass, ['TDBCheckBox', 'TDBRadioGroup']) and
+     (FM.FieldKind <> fkBoolean) then
+    Result := '  [valores ' + TFEFieldMapper.CheckValuesOf(FM) + ']'
+  else if SameText(FM.ComponentClass, 'TDBLookupComboBox') and
+     (FM.Source.Origin <> foLookup) then
+    if FM.LookupDataset = '' then
+      Result := '  [lista não configurada]'
+    else
+      Result := '  [lista de ' + FM.LookupDataset + ']';
 end;
 
 procedure TFEStepConfirm.RebuildSummary;
@@ -107,6 +131,7 @@ begin
              TFEValidationBuilder.CanValidate(FM), '  [obrigatório]', '') +
            IfThen(FM.ReadOnly and (FM.ExistingComponentName = ''),
              '  [somente leitura]', '') +
+           OptionsNote(FM) +
            IfThen(FM.ExistingComponentName <> '',
              IfThen(FM.Rebinds, '  [liga de novo ', '  [mantém ') +
              FM.ExistingComponentName + ']', '')])));

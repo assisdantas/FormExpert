@@ -225,7 +225,7 @@ begin
   if not RowToQueryField(ARow, QI, FI) then Exit;
   V        := FModel.GetQuery(QI).Fields[FI].ValidationRule;
   IsText   := FModel.GetQuery(QI).Fields[FI].FieldKind in [fkString, fkMemo];
-  IsNumber := FModel.GetQuery(QI).Fields[FI].FieldKind in [fkInteger, fkFloat];
+  IsNumber := FModel.GetQuery(QI).Fields[FI].FieldKind in FE_NUMBER_KINDS;
 
   { No live grid update from a half-loaded panel. }
   Current     := FCurrentRow;

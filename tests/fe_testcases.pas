@@ -9,7 +9,7 @@ uses
   Forms, DBCtrls, ExtCtrls, ComCtrls, Spin, FormEditingIntf, PropEdits, CodeCache, CodeToolManager,
   FE_Types, FE_FieldMapper, FE_WizardModel, FE_LayoutEngine, FE_JsonSerializer,
   FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter, FE_ValidationBuilder,
-  FE_ComponentGenerator, FE_TargetFinder;
+  FE_ComponentGenerator, FE_TargetFinder, FE_SuggestionRules;
 
 type
   { Stands in for the form editor of the IDE; only what the generator calls. }
@@ -73,6 +73,13 @@ type
     procedure JsonErrorKeepsModel;
     procedure ReuseExactNameFirst;
     procedure ReuseOtherDatasetsControl;
+    procedure LargeIntHasNoSpinEdit;
+    procedure MergeKeepsNumberRules;
+    procedure RulesFirstMatchWins;
+    procedure RulesKeepOverrides;
+    procedure RulesFile;
+    procedure RulesProblems;
+    procedure JsonFieldOptions;
   end;
 
   { The generator on a real form, with a fake form editor. }
@@ -122,6 +129,10 @@ type
     procedure ExcludedFieldsAreLeftOut;
     procedure ReadOnlyFields;
     procedure DecimalsOfSpinEdit;
+    procedure CheckBoxValues;
+    procedure LookupList;
+    procedure LookupWithoutList;
+    procedure LookupListMissing;
   end;
 
 implementation
@@ -315,6 +326,12 @@ begin
     Add(TStringField, 'LOOK', '', DB.fkLookup);
     Add(TBCDField, 'PRECO', '', DB.fkData);
     DS.FieldByName('PRECO').Size := 3;
+    Add(TFloatField, 'PESO', '', DB.fkData);
+    TFloatField(DS.FieldByName('PESO')).EditFormat := '0.0000';
+    Add(TFloatField, 'TOTAL', '', DB.fkData);
+    TFloatField(DS.FieldByName('TOTAL')).Currency := True;
+    Add(TFloatField, 'TAXA', '', DB.fkData);
+    Add(TLargeintField, 'NOTA', '', DB.fkData);
     M := TFEQueryInspector.ReadFieldMappings(DS, cmDataAware);
   finally
     DS.Free;
@@ -331,8 +348,12 @@ begin
   AssertFalse(M[4].Excluded);
   AssertFalse('calculated is never required', M[4].ValidationRule.Required);
   AssertTrue(M[5].Source.Origin = foLookup);
-  AssertTrue(M[5].ReadOnly);
+  AssertFalse('a TDBLookupComboBox can change it', M[5].ReadOnly);
   AssertEquals(3, M[6].Source.Decimals);
+  AssertEquals('from EditFormat', 4, M[7].Source.Decimals);
+  AssertEquals('currency', 2, M[8].Source.Decimals);
+  AssertEquals('unknown', -1, M[9].Source.Decimals);
+  AssertTrue('64 bits', M[10].FieldKind = fkLargeInt);
   AssertEquals(-1, M[0].Source.Decimals);
 end;
 
@@ -973,6 +994,186 @@ begin
   end;
 end;
 
+procedure TFormExpertTests.LargeIntHasNoSpinEdit;
+var
+  L: TStringList;
+begin
+  AssertEquals('TEdit', TFEFieldMapper.KindToComponentClass(fkLargeInt, cmStandard));
+  L := TStringList.Create;
+  try
+    TFEFieldMapper.KindToAlternatives(fkLargeInt, cmStandard, L);
+    AssertTrue(L.IndexOf('TSpinEdit') < 0);
+  finally
+    L.Free;
+  end;
+end;
+
+procedure TFormExpertTests.MergeKeepsNumberRules;
+var
+  Old, New: TFEFieldMapping;
+  M: TFEFieldMappings;
+begin
+  Old := NewField('N', 0);
+  Old.FieldKind := fkInteger;
+  Old.ComponentClass := 'TSpinEdit';
+  Old.ValidationRule.HasMax := True;
+  Old.ValidationRule.MaxValue := 50;
+  New := NewField('N', 0);
+  New.FieldKind := fkLargeInt;
+  New.ComponentClass := 'TEdit';
+  M := TFEQueryInspector.MergeFields(Fields([New]), Fields([Old]));
+  AssertEquals('TEdit', M[0].ComponentClass);
+  AssertTrue(M[0].ValidationRule.HasMax);
+  AssertEquals(50, Round(M[0].ValidationRule.MaxValue));
+end;
+
+function NewRule(const AMask: string; ASize: Integer; const AAware, APlain,
+  AValues: string): TFESuggestionRule;
+begin
+  Result := Default(TFESuggestionRule);
+  Result.NameMask       := AMask;
+  Result.AnyKind        := True;
+  Result.Size           := ASize;
+  Result.DataAwareClass := AAware;
+  Result.StandardClass  := APlain;
+  Result.CheckValues    := AValues;
+end;
+
+procedure TFormExpertTests.RulesFirstMatchWins;
+var
+  Q: TFEQueryConfig;
+begin
+  AddQuery('Q', 4);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].FieldName := 'IND_ATIVO';
+  Q.Fields[1].FieldName := 'OUTRO';
+  Q.Fields[1].Source.MaxLength := 1;
+  Q.Fields[2].FieldName := 'LONGO';
+  Q.Fields[3].FieldName := 'IND_N';
+  Q.Fields[3].FieldKind := fkInteger;
+  FModel.SetQuery(0, Q);
+  SetLength(FModel.Rules, 3);
+  FModel.Rules[0] := NewRule('ind_*;FL_*', 0, 'TDBCheckBox', '', 'A;I');
+  FModel.Rules[0].AnyKind := False;
+  FModel.Rules[0].Kind := fkString;
+  FModel.Rules[1] := NewRule('', 1, 'TDBRadioGroup', 'TCheckBox', '');
+  FModel.Rules[2] := NewRule('IND_*', 0, 'TDBText', 'TMemo', '');
+  FModel.RefreshSuggestions;
+  Q := FModel.GetQuery(0);
+  AssertEquals('TDBCheckBox', Q.Fields[0].SuggestedClass);
+  AssertEquals('TDBCheckBox', Q.Fields[0].ComponentClass);
+  AssertEquals('A;I', TFEFieldMapper.CheckValuesOf(Q.Fields[0]));
+  AssertEquals('TDBRadioGroup', Q.Fields[1].ComponentClass);
+  AssertEquals('S;N', TFEFieldMapper.CheckValuesOf(Q.Fields[1]));
+  AssertEquals('TDBEdit', Q.Fields[2].ComponentClass);
+  AssertEquals('of another kind', 'TDBText', Q.Fields[3].ComponentClass);
+
+  { A rule without a component for this mode is skipped. }
+  FModel.Mode := cmStandard;
+  FModel.RefreshSuggestions;
+  Q := FModel.GetQuery(0);
+  AssertEquals('TMemo', Q.Fields[0].ComponentClass);
+  AssertEquals('TCheckBox', Q.Fields[1].ComponentClass);
+end;
+
+procedure TFormExpertTests.RulesKeepOverrides;
+var
+  Q: TFEQueryConfig;
+begin
+  AddQuery('Q', 1);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBMemo';
+  Q.Fields[0].UserOverridden := True;
+  FModel.SetQuery(0, Q);
+  SetLength(FModel.Rules, 1);
+  FModel.Rules[0] := NewRule('*', 0, 'TDBCheckBox', '', '');
+  FModel.RefreshSuggestions;
+  AssertEquals('TDBMemo', FModel.GetQuery(0).Fields[0].ComponentClass);
+  AssertEquals('TDBCheckBox', FModel.GetQuery(0).Fields[0].SuggestedClass);
+end;
+
+procedure TFormExpertTests.RulesFile;
+var
+  R, Back: TFESuggestionRules;
+  Name: string;
+begin
+  R := nil;
+  SetLength(R, 2);
+  R[0] := NewRule('IND_*', 0, 'TDBCheckBox', 'TCheckBox', 'S;N');
+  R[1] := NewRule('', 1, 'TDBText', '', '');
+  R[1].AnyKind := False;
+  R[1].Kind := fkLargeInt;
+  Name := GetTempFileName('', 'fe');
+  try
+    TFERuleBook.SaveToFile(R, Name);
+    Back := TFERuleBook.LoadFromFile(Name);
+  finally
+    DeleteFile(Name);
+  end;
+  AssertEquals(2, Length(Back));
+  AssertEquals(TFERuleBook.ToJson(R), TFERuleBook.ToJson(Back));
+  AssertTrue(Back[0].AnyKind);
+  AssertTrue(Back[1].Kind = fkLargeInt);
+  AssertEquals('no file, no rules', 0, Length(TFERuleBook.LoadFromFile(Name)));
+end;
+
+procedure TFormExpertTests.RulesProblems;
+
+  procedure Bad(const AJson: string);
+  begin
+    try
+      TFERuleBook.FromJson(AJson);
+    except
+      on E: EFERulesError do Exit;
+    end;
+    Fail('accepted: ' + AJson);
+  end;
+
+begin
+  AssertEquals('', TFERuleBook.Problem(NewRule('A*', 0, 'TDBEdit', '', '')));
+  AssertTrue('no component', TFERuleBook.Problem(NewRule('A', 0, '', '', '')) <> '');
+  AssertTrue('serves any field', TFERuleBook.Problem(NewRule('', 0, 'TDBEdit', '', '')) <> '');
+  AssertTrue('values', TFERuleBook.Problem(NewRule('A', 0, 'TDBEdit', '', 'S')) <> '');
+  AssertTrue('equal values', TFERuleBook.Problem(NewRule('A', 0, 'TDBEdit', '', 'S;s')) <> '');
+  AssertTrue('class', TFERuleBook.Problem(NewRule('A', 0, 'TDB Edit', '', '')) <> '');
+  AssertTrue('mask', TFERuleBook.Problem(NewRule('[A', 0, 'TDBEdit', '', '')) <> '');
+  Bad('');
+  Bad('{');
+  Bad('[]');
+  Bad('{}');
+  Bad('{"rules":[1]}');
+  Bad('{"rules":[{"name":"A"}]}');
+end;
+
+procedure TFormExpertTests.JsonFieldOptions;
+var
+  Q: TFEQueryConfig;
+  Json: string;
+begin
+  AddQuery('Q', 2);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].HasDecimals   := True;
+  Q.Fields[0].Decimals      := 0;
+  Q.Fields[0].CheckValues   := 'A;I';
+  Q.Fields[0].LookupDataset := 'Cidades';
+  Q.Fields[0].LookupKey     := 'ID';
+  Q.Fields[0].LookupDisplay := 'NOME';
+  Q.Fields[0].FieldKind     := fkLargeInt;
+  FModel.SetQuery(0, Q);
+  Json := TFEJsonSerializer.ModelToJson(FModel);
+  TFEJsonSerializer.JsonToModel(Json, FModel);
+  Q := FModel.GetQuery(0);
+  AssertTrue(Q.Fields[0].HasDecimals);
+  AssertEquals(0, Q.Fields[0].Decimals);
+  AssertEquals('A;I', Q.Fields[0].CheckValues);
+  AssertEquals('Cidades/ID/NOME', Q.Fields[0].LookupDataset + '/' +
+    Q.Fields[0].LookupKey + '/' + Q.Fields[0].LookupDisplay);
+  AssertTrue(Q.Fields[0].FieldKind = fkLargeInt);
+  AssertFalse(Q.Fields[1].HasDecimals);
+  AssertEquals('', Q.Fields[1].CheckValues);
+  AssertEquals(Json, TFEJsonSerializer.ModelToJson(FModel));
+end;
+
 { ---- TGeneratorTests ---- }
 
 procedure TGeneratorTests.SetUp;
@@ -1539,6 +1740,107 @@ begin
   AssertTrue(FGen.Execute(FModel));
   AssertEquals(4, TFloatSpinEdit(FForm.FindComponent('FloatSpinEditA')).DecimalPlaces);
   AssertEquals(2, TFloatSpinEdit(FForm.FindComponent('FloatSpinEditB')).DecimalPlaces);
+end;
+
+procedure TGeneratorTests.CheckBoxValues;
+var
+  Q: TFEQueryConfig;
+  Box: TDBCheckBox;
+begin
+  AddDataset('Q', ['A', 'B', 'C']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBCheckBox';
+  Q.Fields[1].ComponentClass := 'TDBRadioGroup';
+  Q.Fields[1].CheckValues    := '1;0';
+  Q.Fields[2].ComponentClass := 'TDBCheckBox';
+  Q.Fields[2].FieldKind      := fkBoolean;
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  Box := TDBCheckBox(FForm.FindComponent('DBCheckBoxA'));
+  AssertEquals('S', Box.ValueChecked);
+  AssertEquals('N', Box.ValueUnchecked);
+  AssertEquals('1,0', TDBRadioGroup(FForm.FindComponent('DBRadioGroupB')).Values.CommaText);
+  AssertTrue('a boolean keeps the default', TDBCheckBox(FForm.FindComponent(
+    'DBCheckBoxC')).ValueChecked <> 'S');
+
+  { With data. }
+  FDataset.CreateDataset;
+  FDataset.AppendRecord(['S', '0', '']);
+  AssertTrue(Box.Checked);
+  FDataset.Edit;
+  FDataset.FieldByName('A').AsString := 'N';
+  AssertFalse(Box.Checked);
+end;
+
+procedure TGeneratorTests.LookupList;
+var
+  Q: TFEQueryConfig;
+  List: TBufDataset;
+  Combo: TDBLookupComboBox;
+begin
+  List := TBufDataset.Create(FForm);
+  List.Name := 'Cidades';
+  List.FieldDefs.Add('ID', ftString, 30);
+  List.FieldDefs.Add('NOME', ftString, 30);
+  AddDataset('Q', ['CIDADE', 'BAIRRO']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBLookupComboBox';
+  Q.Fields[0].LookupDataset  := 'Cidades';
+  Q.Fields[0].LookupKey      := 'ID';
+  Q.Fields[0].LookupDisplay  := 'NOME';
+  Q.Fields[1] := Q.Fields[0];
+  Q.Fields[1].FieldName := 'BAIRRO';
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertEquals('', FGen.Messages.Text);
+  Combo := TDBLookupComboBox(FForm.FindComponent('DBLookupComboBoxCIDADE'));
+  AssertTrue(Combo.ListSource.DataSet = List);
+  AssertTrue(Combo.DataSource.DataSet = FDataset);
+  AssertEquals('ID/NOME', Combo.KeyField + '/' + Combo.ListField);
+  AssertTrue('one source for both', TDBLookupComboBox(FForm.FindComponent(
+    'DBLookupComboBoxBAIRRO')).ListSource = Combo.ListSource);
+  AssertTrue(FForm.FindComponent('DataSource3') = nil);
+
+  { With data: shows the name of the city. }
+  List.CreateDataset;
+  List.AppendRecord(['1', 'Natal']);
+  List.AppendRecord(['2', 'Recife']);
+  FDataset.CreateDataset;
+  FDataset.AppendRecord(['2', '1']);
+  Combo.HandleNeeded;
+  AssertEquals('Natal,Recife', Combo.Items.CommaText);
+  AssertEquals('Recife', Combo.Text);
+end;
+
+procedure TGeneratorTests.LookupWithoutList;
+var
+  Q: TFEQueryConfig;
+begin
+  AddDataset('Q', ['A', 'B']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBLookupComboBox';
+  Q.Fields[1].ComponentClass := 'TDBLookupComboBox';
+  Q.Fields[1].Source.Origin  := foLookup;
+  FModel.SetQuery(0, Q);
+  AssertTrue(FGen.Execute(FModel));
+  AssertTrue(Pos('DBLookupComboBoxA', FGen.Messages.Text) > 0);
+  AssertTrue('brings its own list', Pos('DBLookupComboBoxB', FGen.Messages.Text) = 0);
+end;
+
+procedure TGeneratorTests.LookupListMissing;
+var
+  Q: TFEQueryConfig;
+  Before: string;
+begin
+  AddDataset('Q', ['A']);
+  Q := FModel.GetQuery(0);
+  Q.Fields[0].ComponentClass := 'TDBLookupComboBox';
+  Q.Fields[0].LookupDataset  := 'NaoExiste';
+  FModel.SetQuery(0, Q);
+  Before := Snapshot;
+  AssertFalse(FGen.Execute(FModel));
+  AssertEquals(Before, Snapshot);
+  AssertTrue(Pos('NaoExiste', FGen.Messages.Text) > 0);
 end;
 
 initialization

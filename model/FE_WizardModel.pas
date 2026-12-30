@@ -5,7 +5,7 @@ unit FE_WizardModel;
 interface
 
 uses
-  Classes, FE_Types;
+  Classes, FE_Types, FE_SuggestionRules;
 
 type
   TFEWizardModel = class
@@ -43,6 +43,9 @@ type
       "EditNOME=SQLQuery1/NOME". Controls that are not data-aware have nothing
       else that tells. }
     ControlOwners:           TStringList;
+    { Of the user, for every project; see FE_SuggestionRules. }
+    Rules:                   TFESuggestionRules;
+    RulesFile:               string;
 
     constructor Create;
     destructor Destroy; override;
@@ -219,14 +222,24 @@ end;
 
 procedure TFEWizardModel.RefreshSuggestions;
 var
-  QI, FI: Integer;
+  QI, FI, R: Integer;
   Suggested: string;
 begin
   for QI := 0 to High(FQueries) do
     for FI := 0 to High(FQueries[QI].Fields) do
       with FQueries[QI].Fields[FI] do
       begin
-        Suggested := TFEFieldMapper.KindToComponentClass(FieldKind, Mode);
+        Suggested       := TFEFieldMapper.DefaultClass(FQueries[QI].Fields[FI], Mode);
+        SuggestedValues := '';
+        R := TFERuleBook.Find(Rules, FQueries[QI].Fields[FI], Mode);
+        if R >= 0 then
+        begin
+          SuggestedValues := Rules[R].CheckValues;
+          if Mode = cmDataAware then
+            Suggested := Rules[R].DataAwareClass
+          else
+            Suggested := Rules[R].StandardClass;
+        end;
         SuggestedClass := Suggested;
         if not UserOverridden then
           ComponentClass := Suggested

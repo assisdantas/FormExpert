@@ -52,7 +52,7 @@ class function TFEValidationBuilder.CanValidate(
   const AMapping: TFEFieldMapping): Boolean;
 begin
   Result := not AMapping.Excluded and not AMapping.ReadOnly and
-    (AMapping.FieldKind <> fkAutoInc);
+    (AMapping.FieldKind <> fkAutoInc) and (AMapping.Source.Origin = foData);
 end;
 
 class function TFEValidationBuilder.BuildMethod(const AFormClass: string;
@@ -129,7 +129,7 @@ var
         Format('Preencha o campo "%s".', [ACaption]));
     if FM.FieldKind in [fkString, fkMemo] then
       AddLengthChecks(F + '.AsString', ACaption, FM.ValidationRule);
-    if FM.FieldKind in [fkInteger, fkFloat] then
+    if FM.FieldKind in FE_NUMBER_KINDS then
     begin
       Range := RangeCondition(F + '.AsFloat', FM.ValidationRule);
       if Range <> '' then
@@ -153,7 +153,7 @@ var
       if FM.ValidationRule.Required then
         AddCheck('Trim(' + C + '.Text) = ''''',
           Format('Preencha o campo "%s".', [ACaption]));
-      if FM.FieldKind in [fkInteger, fkFloat] then
+      if FM.FieldKind in FE_NUMBER_KINDS then
       begin
         Range := RangeCondition('Valor', FM.ValidationRule);
         if Range <> '' then

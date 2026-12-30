@@ -42,6 +42,9 @@ type
     function  MakeComponent(AParent: TComponent; const AClassName: string;
       X, Y, W, H: Integer): TComponent;
     procedure Rename(AComp: TComponent; const ABaseName: string);
+    { The name of the TDataSource of that dataset, created if there is none.
+      AIndex keeps the icons of new ones apart. }
+    function  DataSourceFor(const ADataset: string; AIndex: Integer): string;
     procedure PrepareDataSources;
     procedure RebindReused;
     procedure Rollback;
@@ -60,6 +63,7 @@ type
       const AMapping: TFEFieldMapping);
     procedure BindControl(ACtrl: TComponent; const AQConf: TFEQueryConfig;
       const AMapping: TFEFieldMapping);
+    procedure BindLookup(ACtrl: TComponent; const AMapping: TFEFieldMapping);
     procedure AddDataModulesToUses;
     function  FormBuffer: TCodeBuffer;
     procedure CreateEventStubs;
@@ -94,7 +98,7 @@ uses
   TypInfo, CodeToolManager,
   FormEditingIntf, LazIDEIntf, PropEdits, ComponentEditors, ComponentReg,
   ProjectIntf,
-  FE_FieldMapper, FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter,
+  FE_FieldMapper, FE_SuggestionRules, FE_QueryInspector, FE_ReuseDetector, FE_SourceWriter,
   FE_TargetFinder,
   FE_ValidationBuilder;
 
@@ -404,40 +408,40 @@ begin
   LazarusIDE.ActiveProject.Modified := True;
 end;
 
-{ Points every query to the TDataSource of its dataset, creating it if the form
-  has none. }
+function TFEComponentGenerator.DataSourceFor(const ADataset: string;
+  AIndex: Integer): string;
+var
+  DatasetComp, DSComp: TComponent;
+begin
+  DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules, ADataset);
+  if not (DatasetComp is TDataSet) then
+    raise Exception.CreateFmt('Dataset %s não encontrado.', [ADataset]);
+
+  Result := TFEQueryInspector.FindDataSourceName(FRoot, TDataSet(DatasetComp));
+  if Result <> '' then Exit;
+  DSComp := MakeComponent(FRoot, 'TDataSource', 0, 0, 0, 0);
+  if DatasetComp.Owner = FRoot then
+    { Next to the dataset. }
+    DSComp.DesignInfo := LeftTopToDesignInfo(
+      SmallInt(LongRec(DatasetComp.DesignInfo).Lo) + Scale(56),
+      SmallInt(LongRec(DatasetComp.DesignInfo).Hi))
+  else
+    DSComp.DesignInfo := LeftTopToDesignInfo(
+      Scale(FE_MARGIN + AIndex * 56), Scale(FE_MARGIN));
+  TDataSource(DSComp).DataSet := TDataSet(DatasetComp);
+  Result := DSComp.Name;
+end;
+
 procedure TFEComponentGenerator.PrepareDataSources;
 var
   QI: Integer;
   QConf: TFEQueryConfig;
-  DatasetComp, DSComp: TComponent;
 begin
   for QI := 0 to FModel.QueryCount - 1 do
   begin
-    QConf := FModel.GetQuery(QI);
     if FModel.WantedCount(QI) = 0 then Continue;
-    DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
-      QConf.QueryComponentName);
-    if not (DatasetComp is TDataSet) then
-      raise Exception.CreateFmt('Dataset %s não encontrado.',
-        [QConf.QueryComponentName]);
-
-    QConf.DataSourceName :=
-      TFEQueryInspector.FindDataSourceName(FRoot, TDataSet(DatasetComp));
-    if QConf.DataSourceName = '' then
-    begin
-      DSComp := MakeComponent(FRoot, 'TDataSource', 0, 0, 0, 0);
-      if DatasetComp.Owner = FRoot then
-        { Next to the dataset. }
-        DSComp.DesignInfo := LeftTopToDesignInfo(
-          SmallInt(LongRec(DatasetComp.DesignInfo).Lo) + Scale(56),
-          SmallInt(LongRec(DatasetComp.DesignInfo).Hi))
-      else
-        DSComp.DesignInfo := LeftTopToDesignInfo(
-          Scale(FE_MARGIN + QI * 56), Scale(FE_MARGIN));
-      TDataSource(DSComp).DataSet := TDataSet(DatasetComp);
-      QConf.DataSourceName := DSComp.Name;
-    end;
+    QConf := FModel.GetQuery(QI);
+    QConf.DataSourceName := DataSourceFor(QConf.QueryComponentName, QI);
     FModel.SetQuery(QI, QConf);
   end;
 end;
@@ -593,7 +597,10 @@ begin
   Rename(Ctrl, TFEReuseDetector.ControlName(Ctrl.ClassName, FM.FieldName));
   SetupControl(Ctrl, QConf, FM);
   if FModel.Mode = cmDataAware then
+  begin
     BindControl(Ctrl, QConf, FM);
+    BindLookup(Ctrl, FM);
+  end;
 
   if AItem.HasLabel then
   begin
@@ -616,6 +623,8 @@ procedure TFEComponentGenerator.SetupControl(ACtrl: TComponent;
   const AQConf: TFEQueryConfig; const AMapping: TFEFieldMapping);
 var
   R: TFEValidationRule;
+  Known: Boolean;
+  Checked, Unchecked: string;
 begin
   R := AMapping.ValidationRule;
 
@@ -648,8 +657,16 @@ begin
     0..0 means unlimited. }
   if ACtrl is TCustomFloatSpinEdit then
   begin
-    if not (ACtrl is TCustomSpinEdit) and (AMapping.Source.Decimals >= 0) then
-      TCustomFloatSpinEdit(ACtrl).DecimalPlaces := AMapping.Source.Decimals;
+    if not (ACtrl is TCustomSpinEdit) then
+    begin
+      TCustomFloatSpinEdit(ACtrl).DecimalPlaces :=
+        TFEFieldMapper.DecimalsOf(AMapping, Known);
+      if not Known then
+        FMessages.Add(Format('%s ficou com %d casas decimais, porque o dataset ' +
+          'não informa quantas o campo %s tem. Valores com mais casas seriam ' +
+          'arredondados.', [ACtrl.Name, TCustomFloatSpinEdit(ACtrl).DecimalPlaces,
+          AMapping.FieldName]));
+    end;
     TCustomFloatSpinEdit(ACtrl).MinValue := 0;
     TCustomFloatSpinEdit(ACtrl).MaxValue := 0;
     if R.HasMin and R.HasMax and (R.MinValue < R.MaxValue) then
@@ -665,11 +682,23 @@ begin
       fkDateTime: SetEnumProp(ACtrl, 'Kind', 'dtkDateTime');
     end;
 
-  if (ACtrl is TCustomRadioGroup) and (AMapping.FieldKind = fkBoolean) then
+  if not SplitCheckValues(TFEFieldMapper.CheckValuesOf(AMapping), Checked,
+       Unchecked) then Exit;
+  if ACtrl is TCustomRadioGroup then
   begin
     TCustomRadioGroup(ACtrl).Items.Text := 'Sim' + LineEnding + 'Não';
     if ACtrl is TDBRadioGroup then
-      TDBRadioGroup(ACtrl).Values.Text := 'True' + LineEnding + 'False';
+    begin
+      TDBRadioGroup(ACtrl).Values.Clear;
+      TDBRadioGroup(ACtrl).Values.Add(Checked);
+      TDBRadioGroup(ACtrl).Values.Add(Unchecked);
+    end;
+  end
+  else if (ACtrl is TDBCheckBox) and
+     ((AMapping.FieldKind <> fkBoolean) or (AMapping.CheckValues <> '')) then
+  begin
+    TDBCheckBox(ACtrl).ValueChecked   := Checked;
+    TDBCheckBox(ACtrl).ValueUnchecked := Unchecked;
   end;
 end;
 
@@ -690,6 +719,27 @@ begin
     SetStrProp(ACtrl, 'DataField', AMapping.FieldName);
 end;
 
+{ A lookup field of the dataset needs nothing: the control asks the field. }
+procedure TFEComponentGenerator.BindLookup(ACtrl: TComponent;
+  const AMapping: TFEFieldMapping);
+begin
+  if not (ACtrl is TDBLookupComboBox) then Exit;
+  { Only values of the list. }
+  TDBLookupComboBox(ACtrl).Style := csDropDownList;
+  if AMapping.Source.Origin = foLookup then Exit;
+  if AMapping.LookupDataset = '' then
+  begin
+    FMessages.Add(Format('%s ainda não tem lista: preencha ListSource, KeyField ' +
+      'e ListField.', [ACtrl.Name]));
+    Exit;
+  end;
+  TDBLookupComboBox(ACtrl).ListSource := TDataSource(TFEQueryInspector.FindByPath(
+    FRoot, FModel.DataModules,
+    DataSourceFor(AMapping.LookupDataset, FModel.QueryCount)));
+  TDBLookupComboBox(ACtrl).KeyField  := AMapping.LookupKey;
+  TDBLookupComboBox(ACtrl).ListField := AMapping.LookupDisplay;
+end;
+
 { The code of the form, including unsaved changes in the editor, or nil. }
 function TFEComponentGenerator.FormBuffer: TCodeBuffer;
 var
@@ -704,18 +754,15 @@ end;
 
 procedure TFEComponentGenerator.AddDataModulesToUses;
 var
-  QI: Integer;
-  DatasetComp: TComponent;
-  ProjFile: TLazProjectFile;
   Buf: TCodeBuffer;
-begin
-  Buf := nil;
-  for QI := 0 to FModel.QueryCount - 1 do
+
+  procedure AddUnitOf(const ADataset: string);
+  var
+    DatasetComp: TComponent;
+    ProjFile: TLazProjectFile;
   begin
-    if FModel.WantedCount(QI) = 0 then Continue;
-    DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules,
-      FModel.GetQuery(QI).QueryComponentName);
-    if (DatasetComp = nil) or (DatasetComp.Owner = FRoot) then Continue;
+    DatasetComp := TFEQueryInspector.FindByPath(FRoot, FModel.DataModules, ADataset);
+    if (DatasetComp = nil) or (DatasetComp.Owner = FRoot) then Exit;
     ProjFile := LazarusIDE.GetProjectFileWithRootComponent(DatasetComp.Owner);
     if Buf = nil then Buf := FormBuffer;
     if (ProjFile = nil) or (Buf = nil) then
@@ -723,6 +770,21 @@ begin
         [DatasetComp.Owner.Name]))
     else
       TFESourceWriter.EnsureUnitInImplementation(Buf, ProjFile.Unit_Name);
+  end;
+
+var
+  QI, FI: Integer;
+begin
+  Buf := nil;
+  for QI := 0 to FModel.QueryCount - 1 do
+  begin
+    if FModel.WantedCount(QI) = 0 then Continue;
+    AddUnitOf(FModel.GetQuery(QI).QueryComponentName);
+    with FModel.GetQuery(QI) do
+      for FI := 0 to High(Fields) do
+        if (Fields[FI].LookupDataset <> '') and (Fields[FI].GeneratedName <> '') and
+           SameText(Fields[FI].ComponentClass, 'TDBLookupComboBox') then
+          AddUnitOf(Fields[FI].LookupDataset);
   end;
 end;
 

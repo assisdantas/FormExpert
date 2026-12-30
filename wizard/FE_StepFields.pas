@@ -26,15 +26,16 @@ type
     EdtTab:       TEdit;
     LblGroup:     TLabel;
     EdtGroup:     TEdit;
-    LblTabInfo:   TLabel;
-    LblGroupInfo: TLabel;
     ChkReadOnly:  TCheckBox;
     BtnUp:        TButton;
     BtnDown:      TButton;
     BtnAll:       TButton;
     BtnNone:      TButton;
+    BtnOptions:   TButton;
+    BtnRules:     TButton;
   private
     FModel:      TFEWizardModel;
+    FRoot:       TComponent;
     FCurrentRow: Integer;
 
     procedure InitGrid;
@@ -49,6 +50,9 @@ type
     procedure DetailChanged(Sender: TObject);
     procedure MoveClick(Sender: TObject);
     procedure MarkAllClick(Sender: TObject);
+    procedure OptionsClick(Sender: TObject);
+    procedure RulesClick(Sender: TObject);
+    procedure UpdateOptionsButton;
     procedure SetWanted(ARow: Integer; AWanted: Boolean);
     procedure UpdateMoveButtons;
     { Fills the grid again and selects ARow. }
@@ -60,7 +64,7 @@ type
     constructor Create(AOwner: TComponent); override;
 
     { Call once after Create to bind the model. }
-    procedure Init(AModel: TFEWizardModel);
+    procedure Init(AModel: TFEWizardModel; AFormRoot: TComponent);
     { Re-populate the grid (call when entering step 3). }
     procedure Refresh;
     procedure SaveToModel;
@@ -79,7 +83,8 @@ implementation
 {$R *.lfm}
 
 uses
-  Types, Dialogs, StrUtils, Themes, FE_FieldMapper;
+  Types, Dialogs, StrUtils, Themes, FE_FieldMapper,
+  FE_SuggestionRules, FE_FieldOptions, FE_RulesDialog;
 
 { "Texto (calculado, oculto)" }
 function TypeCaption(const AMapping: TFEFieldMapping): string;
@@ -112,6 +117,8 @@ begin
   BtnDown.OnClick           := @MoveClick;
   BtnAll.OnClick            := @MarkAllClick;
   BtnNone.OnClick           := @MarkAllClick;
+  BtnOptions.OnClick        := @OptionsClick;
+  BtnRules.OnClick          := @RulesClick;
 end;
 
 procedure TFEStepFields.InitGrid;
@@ -128,9 +135,10 @@ begin
   GridFields.Cells[COL_COMP,  0] := 'Componente a usar';
 end;
 
-procedure TFEStepFields.Init(AModel: TFEWizardModel);
+procedure TFEStepFields.Init(AModel: TFEWizardModel; AFormRoot: TComponent);
 begin
   FModel := AModel;
+  FRoot  := AFormRoot;
 end;
 
 procedure TFEStepFields.FillGrid;
@@ -312,6 +320,7 @@ begin
   EdtGroup.Text := FM.GroupName;
   ChkReadOnly.Checked := FM.ReadOnly;
   UpdateMoveButtons;
+  UpdateOptionsButton;
 end;
 
 procedure TFEStepFields.SaveRowDetails(ARow: Integer);
@@ -343,6 +352,50 @@ procedure TFEStepFields.DetailChanged(Sender: TObject);
 begin
   if FCurrentRow >= 1 then
     GridFields.Cells[COL_COMP, FCurrentRow] := CmbComponent.Text;
+  UpdateOptionsButton;
+end;
+
+procedure TFEStepFields.UpdateOptionsButton;
+var
+  QI, FI: Integer;
+  FM: TFEFieldMapping;
+begin
+  BtnOptions.Enabled := False;
+  if not RowToQueryField(FCurrentRow, QI, FI) then Exit;
+  FM := FModel.GetQuery(QI).Fields[FI];
+  FM.ComponentClass  := Trim(CmbComponent.Text);
+  BtnOptions.Enabled := TFEFieldOptions.HasOptions(FM);
+end;
+
+procedure TFEStepFields.OptionsClick(Sender: TObject);
+var
+  QI, FI: Integer;
+  QConf: TFEQueryConfig;
+begin
+  SaveToModel;
+  if not RowToQueryField(FCurrentRow, QI, FI) then Exit;
+  QConf := FModel.GetQuery(QI);
+  if TFEFieldOptions.Edit(FModel, FRoot, QConf.Fields[FI]) then
+    FModel.SetQuery(QI, QConf);
+end;
+
+procedure TFEStepFields.RulesClick(Sender: TObject);
+var
+  Rules: TFESuggestionRules;
+begin
+  SaveToModel;
+  Rules := FModel.Rules;
+  if not TFERulesDialog.Edit(Rules) then Exit;
+  FModel.Rules := Rules;
+  FModel.RefreshSuggestions;
+  ShowRow(FCurrentRow);
+  try
+    TFERuleBook.SaveToFile(Rules, FModel.RulesFile);
+  except
+    on E: Exception do
+      MessageDlg('FormExpert', 'As regras valem só até fechar o wizard, porque ' +
+        'não foi possível gravá-las: ' + E.Message, mtWarning, [mbOK], 0);
+  end;
 end;
 
 procedure TFEStepFields.SaveToModel;

@@ -55,6 +55,7 @@ type
     procedure RunGeneration;
     function  ExportJson: string;
     procedure AddDataModuleOf(const APath: string);
+    procedure LoadRules;
 
     const STEP_COUNT = 7;
   public
@@ -74,7 +75,8 @@ implementation
 uses
   SysUtils, TypInfo, DB, LazFileUtils, Dialogs,
   FormEditingIntf, LazIDEIntf, ProjectIntf, PropEdits, SrcEditorIntf,
-  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_TargetFinder;
+  FE_ComponentGenerator, FE_JsonSerializer, FE_LayoutEngine, FE_TargetFinder,
+  FE_SuggestionRules;
 
 const
   StepTitles: array[1..7] of string = (
@@ -236,6 +238,7 @@ begin
   if ARoot <> nil then
     FModel.TargetFormClassName := ARoot.ClassName;
   TFEComponentGenerator.LoadControlOwners(ADesigner, FModel);
+  LoadRules;
   { The same list the Object Inspector offers for a DataSet property. }
   if GlobalDesignHook <> nil then
     GlobalDesignHook.GetComponentNames(GetTypeData(TDataSet.ClassInfo),
@@ -255,7 +258,7 @@ begin
   FStepFields := TFEStepFields.Create(Self);
   FStepFields.Parent := FContent;
   FStepFields.Align  := alClient;
-  FStepFields.Init(FModel);
+  FStepFields.Init(FModel, ARoot);
 
   FStepLayout := TFEStepLayout.Create(Self);
   FStepLayout.Parent := FContent;
@@ -278,6 +281,20 @@ begin
   FStepConfirm.Init(FModel);
 
   GoToStep(1);
+end;
+
+procedure TFEWizardMain.LoadRules;
+begin
+  FModel.RulesFile := AppendPathDelim(LazarusIDE.GetPrimaryConfigPath) +
+    'formexpert_rules.json';
+  try
+    FModel.Rules := TFERuleBook.LoadFromFile(FModel.RulesFile);
+  except
+    on E: Exception do
+      MessageDlg('FormExpert', 'As regras de sugestão não foram lidas: ' +
+        E.Message + LineEnding + LineEnding + 'Arquivo: ' + FModel.RulesFile,
+        mtWarning, [mbOK], 0);
+  end;
 end;
 
 procedure TFEWizardMain.AddDataModuleOf(const APath: string);

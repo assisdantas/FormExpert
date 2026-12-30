@@ -98,6 +98,18 @@
         <Filename Value="preview\FE_PreviewRenderer.pas"/>
         <UnitName Value="FE_PreviewRenderer"/>
       </Item>
+      <Item>
+        <Filename Value="core\FE_SuggestionRules.pas"/>
+        <UnitName Value="FE_SuggestionRules"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_FieldOptions.pas"/>
+        <UnitName Value="FE_FieldOptions"/>
+      </Item>
+      <Item>
+        <Filename Value="wizard\FE_RulesDialog.pas"/>
+        <UnitName Value="FE_RulesDialog"/>
+      </Item>
     </Files>
     <RequiredPkgs>
       <Item>

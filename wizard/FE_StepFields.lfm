@@ -96,6 +96,7 @@ object FEStepFields: TFEStepFields
       Height = 22
       Anchors = [akLeft, akTop, akRight]
       TabOrder = 3
+      TextHint = 'usada no layout em abas'
     end
     object LblGroup: TLabel
       Left = 8
@@ -111,6 +112,7 @@ object FEStepFields: TFEStepFields
       Height = 22
       Anchors = [akLeft, akTop, akRight]
       TabOrder = 4
+      TextHint = 'usado no layout em grupos'
     end
     object ChkReadOnly: TCheckBox
       Left = 372
@@ -157,25 +159,23 @@ object FEStepFields: TFEStepFields
       Caption = 'Desmarcar'
       TabOrder = 9
     end
-    object LblTabInfo: TLabel
+    object BtnOptions: TButton
       Left = 370
-      Top = 116
-      Width = 200
-      Height = 18
+      Top = 112
+      Width = 98
+      Height = 25
       Anchors = [akTop, akRight]
-      Caption = 'usada no layout em abas'
-      Font.Color = clGrayText
-      ParentFont = False
+      Caption = 'Opções...'
+      TabOrder = 10
     end
-    object LblGroupInfo: TLabel
-      Left = 370
-      Top = 144
-      Width = 200
-      Height = 18
+    object BtnRules: TButton
+      Left = 472
+      Top = 112
+      Width = 98
+      Height = 25
       Anchors = [akTop, akRight]
-      Caption = 'usado no layout em grupos'
-      Font.Color = clGrayText
-      ParentFont = False
+      Caption = 'Regras...'
+      TabOrder = 11
     end
   end
 end

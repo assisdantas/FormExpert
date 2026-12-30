@@ -27,7 +27,7 @@ type
 implementation
 
 uses
-  Math, StrUtils, fpjson, jsonparser;
+  Math, StrUtils, fpjson, jsonparser, FE_FieldMapper;
 
 { ---- helpers ---- }
 
@@ -47,32 +47,6 @@ begin
   if S = 'tabs'   then Result := lmTabs
   else if S = 'groups' then Result := lmGroups
   else                      Result := lmColumns;
-end;
-
-function FieldKindToStr(K: TFEFieldKind): string;
-const
-  Names: array[TFEFieldKind] of string = (
-    'string','integer','float','boolean','date','time','datetime',
-    'memo','blob','autoinc','unknown');
-begin
-  Result := Names[K];
-end;
-
-function StrToFieldKind(const S: string): TFEFieldKind;
-var
-  K: TFEFieldKind;
-const
-  Names: array[TFEFieldKind] of string = (
-    'string','integer','float','boolean','date','time','datetime',
-    'memo','blob','autoinc','unknown');
-begin
-  for K := Low(TFEFieldKind) to High(TFEFieldKind) do
-    if Names[K] = S then
-    begin
-      Result := K;
-      Exit;
-    end;
-  Result := fkUnknown;
 end;
 
 function SerialiseValidation(const R: TFEValidationRule): TJSONObject;
@@ -99,7 +73,7 @@ begin
 
   Result := TJSONObject.Create([
     'fieldName',      M.FieldName,
-    'fieldKind',      FieldKindToStr(M.FieldKind),
+    'fieldKind',      TFEFieldMapper.KindId(M.FieldKind),
     'suggestedClass', M.SuggestedClass,
     'componentClass', M.ComponentClass,
     'userOverridden', M.UserOverridden,
@@ -115,6 +89,16 @@ begin
     'readOnly',       M.ReadOnly,
     'validation',     SerialiseValidation(M.ValidationRule)
   ]);
+  if M.HasDecimals then
+    Result.Add('decimals', M.Decimals);
+  if M.CheckValues <> '' then
+    Result.Add('checkValues', M.CheckValues);
+  if M.LookupDataset <> '' then
+    Result.Add('lookup', TJSONObject.Create([
+      'dataset', M.LookupDataset,
+      'key',     M.LookupKey,
+      'display', M.LookupDisplay
+    ]));
   if M.Source.Known then
   begin
     Source := TJSONObject.Create([
@@ -178,7 +162,7 @@ end;
 
 procedure ReadConfig(Root: TJSONObject; AModel: TFEWizardModel);
 var
-  QObj, FObj, VObj, SObj: TJSONObject;
+  QObj, FObj, VObj, SObj, LObj: TJSONObject;
   QArr, FArr, StArr: TJSONArray;
   QConf: TFEQueryConfig;
   FM: TFEFieldMapping;
@@ -214,8 +198,9 @@ begin
         for J := 0 to FArr.Count - 1 do
         begin
           FObj := TJSONObject(FArr.Objects[J]);
+          FM   := Default(TFEFieldMapping);
           FM.FieldName             := FObj.Get('fieldName', '');
-          FM.FieldKind             := StrToFieldKind(FObj.Get('fieldKind', 'unknown'));
+          FM.FieldKind             := TFEFieldMapper.KindOfId(FObj.Get('fieldKind', 'unknown'));
           FM.SuggestedClass        := FObj.Get('suggestedClass', '');
           FM.ComponentClass        := FObj.Get('componentClass', '');
           FM.UserOverridden        := FObj.Get('userOverridden', False);
@@ -233,6 +218,16 @@ begin
 
           FM.Excluded := not FObj.Get('include', True);
           FM.ReadOnly := FObj.Get('readOnly', FM.FieldKind = fkAutoInc);
+          FM.HasDecimals := FObj.Find('decimals', jtNumber) <> nil;
+          FM.Decimals    := EnsureRange(FObj.Get('decimals', 0), 0, FE_MAX_DECIMALS);
+          FM.CheckValues := FObj.Get('checkValues', '');
+          LObj := TJSONObject(FObj.Find('lookup', jtObject));
+          if LObj <> nil then
+          begin
+            FM.LookupDataset := LObj.Get('dataset', '');
+            FM.LookupKey     := LObj.Get('key', '');
+            FM.LookupDisplay := LObj.Get('display', '');
+          end;
           { Type, origin and decimals are read from the dataset again. }
           FM.Source := Default(TFEFieldSource);
           FM.Source.Decimals := -1;
